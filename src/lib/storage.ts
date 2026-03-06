@@ -13,10 +13,7 @@ function useLiveValue<T>(loader: () => Promise<T>, initialValue: T) {
 
   useEffect(() => {
     let unsubscribed = false;
-    const subscription = liveQuery(async () => {
-      await ensureSeedData();
-      return loader();
-    }).subscribe({
+    const subscription = liveQuery(loader).subscribe({
       next(result) {
         if (unsubscribed) {
           return;
