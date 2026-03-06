@@ -4,8 +4,9 @@ import { createEmptyApplicationDraft, defaultArtifacts, defaultSettings } from "
 import { normalizeApplicationDraft } from "@/lib/workflow";
 
 describe("defaults", () => {
-  it("uses gemini-3-flash as the default model", () => {
-    expect(defaultSettings.defaultModel).toBe("gemini-3-flash");
+  it("uses Groq Kimi K2 as the default model", () => {
+    expect(defaultSettings.provider).toBe("groq");
+    expect(defaultSettings.defaultModel).toBe("moonshotai/kimi-k2-instruct-0905");
   });
 
   it("creates drafts with all artifacts enabled by default", () => {

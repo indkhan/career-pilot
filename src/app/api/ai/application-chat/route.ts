@@ -93,7 +93,8 @@ function fallbackTransitionText(transition: WorkflowTransition | null) {
 
 export async function POST(request: Request) {
   try {
-    const { apiKey, model, profile, draft, templates, messages } = await parseRequest<{
+    const { provider, apiKey, model, profile, draft, templates, messages } = await parseRequest<{
+      provider: "google" | "groq";
       apiKey: string;
       model?: string;
       profile: Profile;
@@ -102,10 +103,10 @@ export async function POST(request: Request) {
       messages: ApplicationDraft["messages"];
     }>(request);
 
-    assertApiKey(apiKey);
+    assertApiKey(provider, apiKey);
 
     const result = await generateText({
-      model: createModel(apiKey, model),
+      model: createModel(provider, apiKey, model),
       system: buildChatSystemPrompt(templates, profile, draft),
       messages: toModelMessages(messages),
       tools: buildToolsForStage(draft.workflowStage),

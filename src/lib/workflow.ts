@@ -69,14 +69,30 @@ export function getStageDescription(stage: WorkflowStage) {
 }
 
 export function normalizeSettings(settings: Settings): Settings {
-  return {
+  const normalized = {
     ...defaultSettings,
     ...settings,
+    provider:
+      settings.provider ??
+      ((settings as Settings & { geminiApiKey?: string }).geminiApiKey ? "google" : defaultSettings.provider),
+    googleApiKey:
+      settings.googleApiKey ??
+      (settings as Settings & { geminiApiKey?: string }).geminiApiKey ??
+      defaultSettings.googleApiKey,
+    groqApiKey: settings.groqApiKey ?? defaultSettings.groqApiKey,
+  };
+
+  return {
+    ...normalized,
     promptTemplates: {
       ...defaultSettings.promptTemplates,
       ...settings.promptTemplates,
     },
   };
+}
+
+export function getActiveApiKey(settings: Settings) {
+  return settings.provider === "groq" ? settings.groqApiKey : settings.googleApiKey;
 }
 
 export function normalizeArtifacts(

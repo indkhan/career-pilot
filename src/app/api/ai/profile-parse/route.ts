@@ -8,16 +8,17 @@ export const runtime = "nodejs";
 
 export async function POST(request: Request) {
   try {
-    const { apiKey, model, cvLatex } = await parseRequest<{
+    const { provider, apiKey, model, cvLatex } = await parseRequest<{
+      provider: "google" | "groq";
       apiKey: string;
       model?: string;
       cvLatex: string;
     }>(request);
 
-    assertApiKey(apiKey);
+    assertApiKey(provider, apiKey);
 
     const result = await generateObject({
-      model: createModel(apiKey, model),
+      model: createModel(provider, apiKey, model),
       schema: profileParseSchema,
       prompt: buildProfileParsingPrompt(cvLatex),
     });

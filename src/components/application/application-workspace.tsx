@@ -35,6 +35,7 @@ import type { ApplicationDraft, ChatMessage, WorkflowStage } from "@/lib/types";
 import { cn, formatDate, makeId } from "@/lib/utils";
 import {
   getDiscussionStageLabel,
+  getActiveApiKey,
   getNextStageAfterCoverLetter,
   getNextStageAfterCv,
   getStageDescription,
@@ -317,6 +318,7 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
     () => draft?.messages.some((message) => message.role === "assistant" && message.content.trim()) ?? false,
     [draft?.messages],
   );
+  const activeApiKey = getActiveApiKey(settings);
 
   const stageLabel = draft ? getDiscussionStageLabel(draft.workflowStage) : "";
   const stageDescription = draft ? getStageDescription(draft.workflowStage) : "";
@@ -329,8 +331,8 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
   async function sendMessage(content: string) {
     if (!draft || !content.trim()) return;
 
-    if (!settings.geminiApiKey) {
-      toast.error("Add a Gemini key in Profile first.");
+    if (!activeApiKey) {
+      toast.error("Add a provider key in Profile first.");
       return;
     }
 
@@ -359,7 +361,8 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
       setChatInput("");
 
       const response = await sendApplicationChat({
-        apiKey: settings.geminiApiKey,
+        provider: settings.provider,
+        apiKey: activeApiKey,
         model: settings.defaultModel,
         profile,
         draft: optimistic,
@@ -416,15 +419,16 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
     route: string,
     artifactKey: "cvPreviewText" | "coverLetterPreviewText" | "emailText",
   ) {
-    if (!draft || !settings.geminiApiKey) {
-      toast.error("Add a Gemini key in Profile first.");
+    if (!draft || !activeApiKey) {
+      toast.error("Add a provider key in Profile first.");
       return;
     }
 
     try {
       setLoadingAction(actionKey);
       const result = await generateTextArtifact(route, {
-        apiKey: settings.geminiApiKey,
+        provider: settings.provider,
+        apiKey: activeApiKey,
         model: settings.defaultModel,
         profile,
         draft,
@@ -486,7 +490,8 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
       const rawError = error instanceof Error ? error.message : "Compilation failed.";
       try {
         const repaired = await repairLatex({
-          apiKey: settings.geminiApiKey,
+          provider: settings.provider,
+          apiKey: activeApiKey,
           model: settings.defaultModel,
           latex,
           error: rawError,
@@ -510,8 +515,8 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
   }
 
   async function runLatexGenerator(actionKey: string, route: string, kind: PreviewKind) {
-    if (!draft || !settings.geminiApiKey) {
-      toast.error("Add a Gemini key in Profile first.");
+    if (!draft || !activeApiKey) {
+      toast.error("Add a provider key in Profile first.");
       return;
     }
 
@@ -545,7 +550,8 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
     try {
       setLoadingAction(actionKey);
       const result = await generateLatexArtifact(route, {
-        apiKey: settings.geminiApiKey,
+        provider: settings.provider,
+        apiKey: activeApiKey,
         model: settings.defaultModel,
         profile,
         draft: generationDraft,

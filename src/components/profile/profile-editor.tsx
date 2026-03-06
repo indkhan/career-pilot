@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   CheckCircle2,
@@ -23,9 +23,14 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { defaultProfile, defaultSettings } from "@/lib/defaults";
 import { parseExtraFiles } from "@/lib/file-text";
-import { parseProfileFromCv, validateGeminiKey } from "@/lib/client-api";
+import {
+  fetchProviderModels,
+  parseProfileFromCv,
+  validateProviderKey,
+} from "@/lib/client-api";
 import { exportAppData, importAppData, useProfileStore, useSettingsStore } from "@/lib/storage";
 import type { AppExport, ExtraFile, Profile, Settings } from "@/lib/types";
+import { getActiveApiKey } from "@/lib/workflow";
 
 function commaSplit(value: string) {
   return value
@@ -43,8 +48,10 @@ export function ProfileEditor() {
   const [skillsInput, setSkillsInput] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [isTestingKey, setIsTestingKey] = useState(false);
+  const [isLoadingModels, setIsLoadingModels] = useState(false);
   const [isParsingProfile, setIsParsingProfile] = useState(false);
   const [isUploadingFiles, setIsUploadingFiles] = useState(false);
+  const [availableModels, setAvailableModels] = useState<string[]>([]);
 
   useEffect(() => {
     if (!settingsReady || !profileReady) {
@@ -54,20 +61,56 @@ export function ProfileEditor() {
     setDraftSettings(settings);
     setDraftProfile(profile);
     setSkillsInput(profile.skills.join(", "));
+    setAvailableModels(settings.defaultModel ? [settings.defaultModel] : []);
   }, [profile, profileReady, settings, settingsReady]);
 
   const isReady = settingsReady && profileReady;
+  const activeApiKey = getActiveApiKey(draftSettings);
 
   const completionLabel = useMemo(() => {
     const complete = [
-      draftSettings.geminiApiKey,
+      activeApiKey,
       draftProfile.baseCvLatex,
       draftProfile.personalInfo.fullName,
       draftProfile.cvPlainText,
     ].filter(Boolean).length;
 
     return `${complete}/4 essentials ready`;
-  }, [draftProfile, draftSettings]);
+  }, [activeApiKey, draftProfile]);
+
+  const loadModels = useCallback(async () => {
+    if (!activeApiKey.trim()) {
+      setAvailableModels([]);
+      return;
+    }
+
+    try {
+      setIsLoadingModels(true);
+      const result = await fetchProviderModels({
+        provider: draftSettings.provider,
+        apiKey: activeApiKey,
+      });
+      setAvailableModels(result.models);
+      setDraftSettings((current) => ({
+        ...current,
+        defaultModel:
+          result.models.includes(current.defaultModel) ? current.defaultModel : result.defaultModel,
+      }));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to load models.");
+    } finally {
+      setIsLoadingModels(false);
+    }
+  }, [activeApiKey, draftSettings.provider]);
+
+  useEffect(() => {
+    if (!activeApiKey.trim()) {
+      setAvailableModels(draftSettings.defaultModel ? [draftSettings.defaultModel] : []);
+      return;
+    }
+
+    void loadModels();
+  }, [activeApiKey, draftSettings.defaultModel, draftSettings.provider, loadModels]);
 
   async function handleSave() {
     try {
@@ -90,16 +133,20 @@ export function ProfileEditor() {
   async function handleValidateKey() {
     try {
       setIsTestingKey(true);
-      const result = await validateGeminiKey({
-        apiKey: draftSettings.geminiApiKey,
+      const result = await validateProviderKey({
+        provider: draftSettings.provider,
+        apiKey: activeApiKey,
         model: draftSettings.defaultModel,
       });
 
       if (!result.ok) {
-        throw new Error("Google AI Studio key validation failed.");
+        throw new Error("Provider key validation failed.");
       }
 
-      toast.success("Gemini key is working.");
+      toast.success(
+        draftSettings.provider === "groq" ? "Groq key is working." : "Google key is working.",
+      );
+      await loadModels();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Key validation failed.");
     } finally {
@@ -120,7 +167,8 @@ export function ProfileEditor() {
     try {
       setIsParsingProfile(true);
       const parsed = await parseProfileFromCv({
-        apiKey: draftSettings.geminiApiKey,
+        provider: draftSettings.provider,
+        apiKey: activeApiKey,
         model: draftSettings.defaultModel,
         cvLatex: draftProfile.baseCvLatex,
       });
@@ -250,45 +298,96 @@ export function ProfileEditor() {
           <CardHeader>
             <CardTitle>Profile sections</CardTitle>
             <CardDescription>
-              Everything is local-first. Uploaded files and the Gemini key stay in browser storage unless you export them yourself.
+              Everything is local-first. Uploaded provider keys stay in browser storage unless you export them yourself.
             </CardDescription>
           </CardHeader>
           <CardContent>
             <Accordion type="multiple" className="space-y-4">
               <AccordionItem value="api" className="rounded-[28px] border border-black/5 px-5 dark:border-white/8">
-                <AccordionTrigger>Google AI Studio key and model</AccordionTrigger>
+                <AccordionTrigger>Provider, key, and model</AccordionTrigger>
                 <AccordionContent className="space-y-4 pb-5">
                   <div className="space-y-2">
-                    <Label htmlFor="apiKey">Gemini API key</Label>
-                    <Input
-                      id="apiKey"
-                      type="password"
-                      value={draftSettings.geminiApiKey}
+                    <Label htmlFor="provider">Provider</Label>
+                    <select
+                      id="provider"
+                      className="flex h-11 w-full rounded-full border border-black/10 bg-white px-4 text-sm outline-none dark:border-white/10 dark:bg-white/5"
+                      value={draftSettings.provider}
                       onChange={(event) =>
                         setDraftSettings((current) => ({
                           ...current,
-                          geminiApiKey: event.target.value,
+                          provider: event.target.value as Settings["provider"],
+                          defaultModel:
+                            event.target.value === "groq"
+                              ? "moonshotai/kimi-k2-instruct-0905"
+                              : "gemini-3-flash",
+                        }))
+                      }
+                    >
+                      <option value="groq">Groq</option>
+                      <option value="google">Google AI Studio</option>
+                    </select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="apiKey">
+                      {draftSettings.provider === "groq" ? "Groq API key" : "Google AI Studio API key"}
+                    </Label>
+                    <Input
+                      id="apiKey"
+                      type="password"
+                      value={activeApiKey}
+                      onChange={(event) =>
+                        setDraftSettings((current) => ({
+                          ...current,
+                          ...(current.provider === "groq"
+                            ? { groqApiKey: event.target.value }
+                            : { googleApiKey: event.target.value }),
                         }))
                       }
                     />
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="defaultModel">Default model</Label>
-                    <Input
-                      id="defaultModel"
-                      value={draftSettings.defaultModel}
-                      onChange={(event) =>
-                        setDraftSettings((current) => ({
-                          ...current,
-                          defaultModel: event.target.value,
-                        }))
-                      }
-                    />
+                    {availableModels.length > 0 ? (
+                      <select
+                        id="defaultModel"
+                        className="flex h-11 w-full rounded-full border border-black/10 bg-white px-4 text-sm outline-none dark:border-white/10 dark:bg-white/5"
+                        value={draftSettings.defaultModel}
+                        onChange={(event) =>
+                          setDraftSettings((current) => ({
+                            ...current,
+                            defaultModel: event.target.value,
+                          }))
+                        }
+                      >
+                        {availableModels.map((modelId) => (
+                          <option key={modelId} value={modelId}>
+                            {modelId}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <Input
+                        id="defaultModel"
+                        value={draftSettings.defaultModel}
+                        onChange={(event) =>
+                          setDraftSettings((current) => ({
+                            ...current,
+                            defaultModel: event.target.value,
+                          }))
+                        }
+                      />
+                    )}
                   </div>
-                  <Button variant="secondary" onClick={() => void handleValidateKey()} disabled={isTestingKey}>
-                    {isTestingKey ? <LoaderCircle className="animate-spin" /> : <CheckCircle2 />}
-                    Test key
-                  </Button>
+                  <div className="flex flex-wrap gap-3">
+                    <Button variant="secondary" onClick={() => void handleValidateKey()} disabled={isTestingKey}>
+                      {isTestingKey ? <LoaderCircle className="animate-spin" /> : <CheckCircle2 />}
+                      Test key
+                    </Button>
+                    <Button variant="secondary" onClick={() => void loadModels()} disabled={isLoadingModels}>
+                      {isLoadingModels ? <LoaderCircle className="animate-spin" /> : <Sparkles />}
+                      Refresh models
+                    </Button>
+                  </div>
                 </AccordionContent>
               </AccordionItem>
 

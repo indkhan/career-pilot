@@ -16,7 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { createEmptyApplicationDraft } from "@/lib/defaults";
 import { useApplicationsStore, useProfileStore, useSettingsStore } from "@/lib/storage";
 import { formatDate } from "@/lib/utils";
-import { getInitialWorkflowStage } from "@/lib/workflow";
+import { getActiveApiKey, getInitialWorkflowStage } from "@/lib/workflow";
 
 export function DashboardPage() {
   const router = useRouter();
@@ -37,7 +37,7 @@ export function DashboardPage() {
 
   const profileHealth = useMemo(() => {
     return [
-      settings.geminiApiKey,
+      getActiveApiKey(settings),
       profile.baseCvLatex,
       profile.personalInfo.fullName,
       profile.cvPlainText,

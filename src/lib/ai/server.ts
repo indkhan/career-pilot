@@ -1,19 +1,31 @@
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
+import { createGroq } from "@ai-sdk/groq";
 import type { ModelMessage } from "ai";
 
-import type { ChatMessage } from "@/lib/types";
+import type { ChatMessage, LlmProvider } from "@/lib/types";
 
-export function createModel(apiKey: string, modelId = "gemini-3-flash") {
-  const provider = createGoogleGenerativeAI({
-    apiKey,
-  });
+export function createModel(
+  providerName: LlmProvider,
+  apiKey: string,
+  modelId = providerName === "groq" ? "moonshotai/kimi-k2-instruct-0905" : "gemini-3-flash",
+) {
+  const provider =
+    providerName === "groq"
+      ? createGroq({ apiKey })
+      : createGoogleGenerativeAI({
+          apiKey,
+        });
 
   return provider(modelId);
 }
 
-export function assertApiKey(apiKey: string | undefined) {
+export function assertApiKey(providerName: LlmProvider, apiKey: string | undefined) {
   if (!apiKey?.trim()) {
-    throw new Error("Missing Google AI Studio Gemini API key.");
+    throw new Error(
+      providerName === "groq"
+        ? "Missing Groq API key."
+        : "Missing Google AI Studio API key.",
+    );
   }
 }
 

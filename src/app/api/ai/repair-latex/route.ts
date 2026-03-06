@@ -9,7 +9,8 @@ export const maxDuration = 90;
 
 export async function POST(request: Request) {
   try {
-    const { apiKey, model, latex, error, baseCvLatex, templates } = await parseRequest<{
+    const { provider, apiKey, model, latex, error, baseCvLatex, templates } = await parseRequest<{
+      provider: "google" | "groq";
       apiKey: string;
       model?: string;
       latex: string;
@@ -18,12 +19,12 @@ export async function POST(request: Request) {
       templates: PromptTemplates;
     }>(request);
 
-    assertApiKey(apiKey);
+    assertApiKey(provider, apiKey);
 
     const startedAt = Date.now();
     const result = await withTimeout(
       generateText({
-        model: createModel(apiKey, model),
+        model: createModel(provider, apiKey, model),
         prompt: buildLatexRepairPrompt(templates.latexRepair, latex, error, baseCvLatex),
         temperature: 0.1,
       }),

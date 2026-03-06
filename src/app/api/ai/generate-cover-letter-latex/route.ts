@@ -9,7 +9,8 @@ export const runtime = "nodejs";
 
 export async function POST(request: Request) {
   try {
-    const { apiKey, model, profile, draft, templates } = await parseRequest<{
+    const { provider, apiKey, model, profile, draft, templates } = await parseRequest<{
+      provider: "google" | "groq";
       apiKey: string;
       model?: string;
       profile: Profile;
@@ -17,10 +18,10 @@ export async function POST(request: Request) {
       templates: PromptTemplates;
     }>(request);
 
-    assertApiKey(apiKey);
+    assertApiKey(provider, apiKey);
 
     const result = await generateText({
-      model: createModel(apiKey, model),
+      model: createModel(provider, apiKey, model),
       prompt: buildCoverLetterLatexPrompt(
         templates.coverLetterLatex,
         buildCoverLetterTemplate(profile.personalInfo),

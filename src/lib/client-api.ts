@@ -2,12 +2,14 @@
 
 import type {
   ApplicationDraft,
+  LlmProvider,
   Profile,
   PromptTemplates,
   WorkflowTransition,
 } from "@/lib/types";
 
 interface BasePayload {
+  provider: LlmProvider;
   apiKey: string;
   model: string;
 }
@@ -47,8 +49,15 @@ async function postJson<TResponse>(
   return data as TResponse;
 }
 
-export async function validateGeminiKey(payload: BasePayload) {
+export async function validateProviderKey(payload: BasePayload) {
   return postJson<{ ok: boolean }>("/api/ai/validate-key", payload);
+}
+
+export async function fetchProviderModels(payload: Pick<BasePayload, "provider" | "apiKey">) {
+  return postJson<{ models: string[]; defaultModel: string }>(
+    "/api/ai/models",
+    payload,
+  );
 }
 
 export async function parseProfileFromCv(
@@ -103,6 +112,7 @@ export async function repairLatex(
 }
 
 export async function sendApplicationChat(payload: {
+  provider: LlmProvider;
   apiKey: string;
   model: string;
   profile: Profile;

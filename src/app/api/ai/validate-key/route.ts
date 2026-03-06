@@ -6,15 +6,16 @@ export const runtime = "nodejs";
 
 export async function POST(request: Request) {
   try {
-    const { apiKey, model } = await parseRequest<{
+    const { provider, apiKey, model } = await parseRequest<{
+      provider: "google" | "groq";
       apiKey: string;
       model?: string;
     }>(request);
 
-    assertApiKey(apiKey);
+    assertApiKey(provider, apiKey);
 
     const result = await generateText({
-      model: createModel(apiKey, model),
+      model: createModel(provider, apiKey, model),
       prompt: "Reply with exactly: OK",
       maxOutputTokens: 10,
     });
