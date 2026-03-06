@@ -20,33 +20,23 @@ import {
   generateLatexArtifact,
   generateTextArtifact,
   repairLatex,
-  streamApplicationChat,
+  sendApplicationChat,
 } from "@/lib/client-api";
 import type { ApplicationDraft, ChatMessage } from "@/lib/types";
 import { formatDate, makeId } from "@/lib/utils";
+import {
+  getDiscussionStageLabel,
+  getNextStageAfterCoverLetter,
+  getNextStageAfterCv,
+  getStageDescription,
+  normalizeApplicationDraft,
+} from "@/lib/workflow";
 
 function downloadPdf(base64: string, filename: string) {
   const link = document.createElement("a");
   link.href = `data:application/pdf;base64,${base64}`;
   link.download = filename;
   link.click();
-}
-
-async function streamIntoText(
-  body: ReadableStream<Uint8Array>,
-  onChunk: (chunk: string) => void,
-) {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
-    }
-
-    onChunk(decoder.decode(value, { stream: true }));
-  }
 }
 
 export function ApplicationWorkspace({ applicationId }: { applicationId: string }) {
@@ -66,7 +56,8 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
     if (!appsReady) {
       return;
     }
-    setDraft(applications.find((application) => application.id === applicationId) ?? null);
+    const nextDraft = applications.find((application) => application.id === applicationId);
+    setDraft(nextDraft ? normalizeApplicationDraft(nextDraft) : null);
   }, [applicationId, applications, appsReady]);
 
   useEffect(() => {
@@ -118,12 +109,13 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
       };
       const optimistic = {
         ...draft,
+        pendingTransition: null,
         messages: [...draft.messages, userMessage, assistantMessage],
       };
       await persist(optimistic);
       setChatInput("");
 
-      const stream = await streamApplicationChat({
+      const response = await sendApplicationChat({
         apiKey: settings.geminiApiKey,
         model: settings.defaultModel,
         profile,
@@ -131,25 +123,16 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
         templates: settings.promptTemplates,
         messages: optimistic.messages,
       });
-      if (!stream) throw new Error("Missing streamed response body.");
 
-      let buffer = "";
-      await streamIntoText(stream, (chunk) => {
-        buffer += chunk;
-        setDraft({
-          ...optimistic,
-          messages: optimistic.messages.map((message) =>
-            message.id === assistantMessage.id ? { ...message, content: buffer } : message,
-          ),
-        });
-      });
-
-      await save({
+      const finalized = {
         ...optimistic,
+        pendingTransition: response.transition,
         messages: optimistic.messages.map((message) =>
-          message.id === assistantMessage.id ? { ...message, content: buffer } : message,
+          message.id === assistantMessage.id ? { ...message, content: response.text } : message,
         ),
-      });
+      };
+
+      await persist(finalized);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Chat failed.");
     } finally {
@@ -178,10 +161,19 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
       });
       await persist({
         ...draft,
+        pendingTransition: null,
         artifacts: {
           ...draft.artifacts,
           [artifactKey]: result.text,
         },
+        workflowStage:
+          route === "/api/ai/generate-cv-preview"
+            ? "cv_preview_review"
+            : route === "/api/ai/generate-cover-letter-preview"
+              ? "cover_letter_preview_review"
+              : route === "/api/ai/generate-email"
+                ? "email_discussion"
+                : draft.workflowStage,
       });
       toast.success("Generated.");
     } catch (error) {
@@ -231,6 +223,8 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
       const compiled = await compileWithRepair(kind, result.latex);
       await persist({
         ...draft,
+        pendingTransition: null,
+        workflowStage: kind === "cv" ? "cv_pdf_review" : "cover_letter_pdf_review",
         artifacts:
           kind === "cv"
             ? {
@@ -273,6 +267,39 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
     );
   }
 
+  async function markCurrentStageDone() {
+    if (!draft) return;
+
+    const nextStage =
+      draft.workflowStage === "cv_pdf_review"
+        ? getNextStageAfterCv(draft.toggles)
+        : draft.workflowStage === "cover_letter_pdf_review"
+          ? getNextStageAfterCoverLetter(draft.toggles)
+          : draft.workflowStage === "email_discussion"
+            ? "complete"
+            : draft.workflowStage;
+
+    await persist({
+      ...draft,
+      pendingTransition: null,
+      workflowStage: nextStage,
+      status: nextStage === "complete" ? "ready" : draft.status,
+    });
+  }
+
+  async function moveBackToDiscussion(kind: "cv" | "coverLetter") {
+    if (!draft) return;
+
+    await persist({
+      ...draft,
+      pendingTransition: null,
+      workflowStage: kind === "cv" ? "cv_discussion" : "cover_letter_discussion",
+    });
+  }
+
+  const stageLabel = getDiscussionStageLabel(draft.workflowStage);
+  const stageDescription = getStageDescription(draft.workflowStage);
+
   return (
     <>
       <div className="min-h-screen bg-[radial-gradient(circle_at_top_left,rgba(251,191,36,0.18),transparent_22%),linear-gradient(180deg,#080a0f,#11141d)] px-4 py-4 text-white sm:px-6 lg:px-8">
@@ -289,7 +316,7 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
                   {draft.companyName} · {draft.roleTitle}
                 </h1>
                 <p className="text-sm text-white/58">
-                  Updated {formatDate(draft.updatedAt)} · Base CV remains untouched, this draft stores only the tailored variant.
+                  Updated {formatDate(draft.updatedAt)} · {stageLabel}: {stageDescription}
                 </p>
               </div>
             </div>
@@ -352,6 +379,8 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
                   draft={draft}
                   loadingAction={loadingAction}
                   onDraftChange={persist}
+                  onMarkStageDone={markCurrentStageDone}
+                  onRequestMoreChanges={moveBackToDiscussion}
                   onGenerateCvPreview={() =>
                     runTextGenerator("cv-preview", "/api/ai/generate-cv-preview", "cvPreviewText")
                   }
@@ -399,12 +428,14 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
                 </TabsContent>
                 <TabsContent value="docs" className="mt-0">
                   <DocumentsPanel
-                    draft={draft}
-                    loadingAction={loadingAction}
-                    onDraftChange={persist}
-                    onGenerateCvPreview={() =>
-                      runTextGenerator("cv-preview", "/api/ai/generate-cv-preview", "cvPreviewText")
-                    }
+                  draft={draft}
+                  loadingAction={loadingAction}
+                  onDraftChange={persist}
+                  onMarkStageDone={markCurrentStageDone}
+                  onRequestMoreChanges={moveBackToDiscussion}
+                  onGenerateCvPreview={() =>
+                    runTextGenerator("cv-preview", "/api/ai/generate-cv-preview", "cvPreviewText")
+                  }
                     onGenerateCvLatex={() => runLatexGenerator("cv-latex", "/api/ai/generate-cv-latex", "cv")}
                     onGenerateCoverPreview={() =>
                       runTextGenerator(

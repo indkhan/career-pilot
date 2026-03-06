@@ -1,14 +1,65 @@
-import type { ApplicationDraft, Profile, PromptTemplates } from "@/lib/types";
+import type {
+  ApplicationDraft,
+  Profile,
+  PromptTemplates,
+  WorkflowStage,
+  WorkflowTransitionType,
+} from "@/lib/types";
 
 function stringifyArray(values: string[]) {
   return values.length > 0 ? values.map((value) => `- ${value}`).join("\n") : "- None";
 }
 
+function getStageSpecificPrompt(templates: PromptTemplates, stage: WorkflowStage) {
+  switch (stage) {
+    case "cv_discussion":
+      return templates.chatStageCvDiscussion;
+    case "cover_letter_discussion":
+      return templates.chatStageCoverLetterDiscussion;
+    case "email_discussion":
+      return templates.chatStageEmailDiscussion;
+    case "cv_preview_review":
+      return "Current stage: CV preview review. Discuss only the draft CV text already shown to the user. Do not generate LaTeX in chat. If the user clearly approves moving forward, call complete_cv_preview_review with a short reason.";
+    case "cv_pdf_review":
+      return "Current stage: CV PDF review. Discuss whether the generated CV PDF is acceptable or needs changes. If the user clearly approves this stage as done, call complete_cv_pdf_review with a short reason.";
+    case "cover_letter_preview_review":
+      return "Current stage: cover letter preview review. Discuss only the draft cover letter text already shown to the user. If the user clearly approves moving forward, call complete_cover_letter_preview_review with a short reason.";
+    case "cover_letter_pdf_review":
+      return "Current stage: cover letter PDF review. Discuss whether the generated cover letter PDF is acceptable or needs changes. If the user clearly approves this stage as done, call complete_cover_letter_pdf_review with a short reason.";
+    case "complete":
+      return "Current stage: complete. Answer naturally and briefly. Do not restart a generation stage unless the user explicitly asks for revisions.";
+  }
+}
+
+export function getAllowedTransitions(stage: WorkflowStage): WorkflowTransitionType[] {
+  switch (stage) {
+    case "cv_discussion":
+      return ["complete_cv_discussion"];
+    case "cv_preview_review":
+      return ["complete_cv_preview_review"];
+    case "cv_pdf_review":
+      return ["complete_cv_pdf_review"];
+    case "cover_letter_discussion":
+      return ["complete_cover_letter_discussion"];
+    case "cover_letter_preview_review":
+      return ["complete_cover_letter_preview_review"];
+    case "cover_letter_pdf_review":
+      return ["complete_cover_letter_pdf_review"];
+    case "email_discussion":
+      return ["complete_email_stage"];
+    case "complete":
+      return ["complete_application"];
+  }
+}
+
 export function buildProfileParsingPrompt(cvLatex: string) {
   return [
-    "Parse this LaTeX CV into a structured profile.",
-    "Do not invent facts.",
-    "Return concise strings and arrays.",
+    "Task: parse this LaTeX CV into a structured profile.",
+    "Rules:",
+    "- Preserve facts exactly.",
+    "- Do not invent qualifications, employers, projects, dates, locations, or metrics.",
+    "- If a field is unclear, leave it blank.",
+    "- Return concise strings and arrays only.",
     "",
     "CV LATEX:",
     cvLatex,
@@ -63,36 +114,30 @@ export function buildProfileContext(profile: Profile) {
   ].join("\n");
 }
 
-export function buildJobAnalysisPrompt(
-  template: PromptTemplates["jobAnalysis"],
-  profile: Profile,
-  draft: Pick<ApplicationDraft, "companyName" | "roleTitle" | "jobDescription">,
-) {
-  return [
-    template,
-    "",
-    "PROFILE CONTEXT",
-    buildProfileContext(profile),
-    "",
-    "APPLICATION CONTEXT",
-    `Company: ${draft.companyName}`,
-    `Role: ${draft.roleTitle}`,
-    "Job Description:",
-    draft.jobDescription,
-  ].join("\n");
-}
-
 export function buildChatSystemPrompt(
   templates: PromptTemplates,
   profile: Profile,
   draft: ApplicationDraft,
 ) {
+  const allowedTransitions = getAllowedTransitions(draft.workflowStage);
+
   return [
-    templates.cvChat,
+    templates.chatSystemCore,
     "",
-    "Stay focused on CV, cover letter, and application-email decisions.",
-    "Do not generate final LaTeX unless explicitly asked in a dedicated generation step.",
-    "Keep the user in control. Recommend tradeoffs clearly.",
+    "ASSISTANT BEHAVIOR",
+    "- Sound like a strong human collaborator, not a generic assistant.",
+    "- Recommend only worthwhile changes.",
+    "- If the CV is already strong, say so clearly and do not force edits.",
+    "- Never generate LaTeX in chat.",
+    "- Never invent qualifications, employers, projects, or metrics.",
+    "- Use workflow tools only when the user is genuinely ready to move on.",
+    "",
+    "CURRENT WORKFLOW STAGE",
+    `Stage: ${draft.workflowStage}`,
+    getStageSpecificPrompt(templates, draft.workflowStage),
+    "",
+    "ALLOWED WORKFLOW TOOLS IN THIS STAGE",
+    allowedTransitions.length > 0 ? stringifyArray(allowedTransitions) : "- None",
     "",
     "PROFILE",
     buildProfileContext(profile),
@@ -110,6 +155,13 @@ export function buildChatSystemPrompt(
     `Tone:\n${draft.approvedBrief.tone || "None"}`,
     `Exclusions:\n${draft.approvedBrief.exclusions || "None"}`,
     `Email Notes:\n${draft.approvedBrief.emailNotes || "None"}`,
+    "",
+    "CURRENT ARTIFACTS",
+    `CV Preview Present: ${draft.artifacts.cvPreviewText ? "yes" : "no"}`,
+    `CV PDF Present: ${draft.artifacts.cvPdfBase64 ? "yes" : "no"}`,
+    `Cover Letter Preview Present: ${draft.artifacts.coverLetterPreviewText ? "yes" : "no"}`,
+    `Cover Letter PDF Present: ${draft.artifacts.coverLetterPdfBase64 ? "yes" : "no"}`,
+    `Email Present: ${draft.artifacts.emailText ? "yes" : "no"}`,
   ].join("\n");
 }
 
@@ -121,8 +173,11 @@ export function buildCvPreviewPrompt(
   return [
     template,
     "",
-    "Use the approved brief to decide what to emphasize.",
-    "Return plain text only, not LaTeX.",
+    "Rules:",
+    "- Return plain text only, not LaTeX.",
+    "- Reflect only approved changes.",
+    "- Preserve the candidate's real background and evidence.",
+    "- Keep sections easy for a human to review before PDF generation.",
     "",
     "PROFILE",
     buildProfileContext(profile),
@@ -143,13 +198,16 @@ export function buildCvLatexPrompt(
   return [
     template,
     "",
-    "The original CV below is the base CV and must remain conceptually preserved. Generate only a new variant for this job.",
-    "Return valid LaTeX only.",
+    "Rules:",
+    "- Preserve the base CV structure and formatting style unless a change is necessary.",
+    "- Apply only the approved preview content.",
+    "- Do not add new sections unless required by the preview content.",
+    "- Return valid LaTeX only.",
     "",
     "APPROVED BRIEF",
     JSON.stringify(draft.approvedBrief, null, 2),
     "",
-    "CV PREVIEW",
+    "APPROVED CV PREVIEW",
     draft.artifacts.cvPreviewText,
     "",
     "BASE CV LATEX",
@@ -165,8 +223,10 @@ export function buildCoverLetterPreviewPrompt(
   return [
     template,
     "",
-    "Return plain text only.",
-    "Use the user's cover letter preferences when present.",
+    "Rules:",
+    "- Return plain text only.",
+    "- Keep it grounded in the user's real profile and approved strategy.",
+    "- Use the user's cover letter preferences when relevant.",
     "",
     "PROFILE",
     buildProfileContext(profile),
@@ -187,13 +247,15 @@ export function buildCoverLetterLatexPrompt(
   return [
     template,
     "",
-    "Use this LaTeX template and replace the placeholders with concrete content.",
-    "Return valid LaTeX only.",
+    "Rules:",
+    "- Use the provided LaTeX template.",
+    "- Reflect only the approved cover letter preview content.",
+    "- Return valid LaTeX only.",
     "",
     "LATEX TEMPLATE",
     templateLatex,
     "",
-    "COVER LETTER PREVIEW",
+    "APPROVED COVER LETTER PREVIEW",
     draft.artifacts.coverLetterPreviewText,
   ].join("\n");
 }
@@ -205,6 +267,10 @@ export function buildEmailPrompt(
 ) {
   return [
     template,
+    "",
+    "Rules:",
+    "- Keep it concise and professional.",
+    "- Use only approved content and real profile facts.",
     "",
     `Candidate name: ${profile.personalInfo.fullName}`,
     `Company: ${draft.companyName}`,

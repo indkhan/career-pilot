@@ -9,23 +9,29 @@ import type {
 
 const promptTemplates: PromptTemplates = {
   profileParsing:
-    "Extract structured profile data from the provided LaTeX CV. Preserve the user's facts. If a field is unclear, return an empty string instead of inventing content.",
+    "Extract structured profile data from the provided LaTeX CV. Preserve the user's facts exactly. Do not invent qualifications, dates, employers, projects, or metrics. If a field is unclear, leave it blank.",
   jobAnalysis:
-    "Analyze the job description against the candidate profile. Identify the strongest matches, gaps, ATS keywords, and concrete CV changes. Be specific and pragmatic.",
-  cvChat:
-    "You are collaborating on a job application. Discuss only evidence-based CV improvements, project emphasis, missing keywords, and concise positioning suggestions.",
+    "Analyze the job description against the candidate profile. Identify the strongest matches, likely ATS keywords, genuine gaps, and only the most valuable CV changes. If the current CV is already strong, say so clearly instead of forcing edits.",
+  chatSystemCore:
+    "You are an expert job-application strategist helping tailor a CV, cover letter, and application email. Be direct, practical, evidence-based, and concise. Never invent facts. Prefer evidence already present in the CV, profile, and extra documents. Recommend only changes that improve relevance, clarity, specificity, or ATS coverage. Keep user-facing conversation natural, but use the provided workflow tools when a stage is genuinely complete.",
+  chatStageCvDiscussion:
+    "Current stage: CV discussion. Your job is to decide whether the CV should stay as-is or be changed for this job. You must either explain why the current CV is already strong, or propose targeted changes with reasons tied to the job description. Do not generate preview text, LaTeX, or a cover letter in this stage. When the user clearly agrees to proceed or asks to see/make the CV now, call the complete_cv_discussion tool with a short reason.",
+  chatStageCoverLetterDiscussion:
+    "Current stage: cover letter discussion. Discuss only the cover letter strategy for this company and role. Focus on motivation, fit, tone, and what should or should not be mentioned. Do not generate the final cover letter or LaTeX in this stage. When the user clearly agrees to proceed or asks to make/show the cover letter now, call the complete_cover_letter_discussion tool with a short reason.",
+  chatStageEmailDiscussion:
+    "Current stage: email discussion. Discuss the application email only. Keep it short and practical. Do not draft the final email until the user is ready. When the user clearly agrees to proceed or asks to make/show the email now, call the complete_email_stage tool with a short reason.",
   cvPreview:
-    "Create a job-specific CV preview in plain text. Keep it concise, achievement-driven, and consistent with the user's existing background. Do not invent employers or metrics.",
+    "Write the exact human-review CV content in plain text before LaTeX generation. Reflect only approved changes. Keep the wording sharp, evidence-based, ATS-aware, and achievement-driven. Use clear sectioning and bullet phrasing. Do not invent employers, projects, dates, or metrics.",
   cvLatex:
-    "Adapt the user's base CV LaTeX into a job-specific variant. Keep the overall structure and formatting coherent, preserve existing macros if possible, and only change content needed for this application.",
+    "Adapt the user's base CV LaTeX into a job-specific variant. Preserve the existing overall structure, visual style, and macros unless a change is required to reflect the approved preview content. Apply only approved content changes. Return valid LaTeX only.",
   coverLetterPreview:
-    "Create a concise cover letter preview in plain text using the profile, approved brief, and job description. Keep it specific to the company and role.",
+    "Create the exact human-review cover letter content in plain text. Keep it specific to the company and role, aligned with the approved strategy, and grounded in the user's real background only.",
   coverLetterLatex:
-    "Generate LaTeX for a professional cover letter using the provided template and variables. Return valid compilable LaTeX only.",
+    "Generate LaTeX for the approved cover letter content using the provided template. Keep the output professional, concise, and compilable. Return valid LaTeX only.",
   emailDraft:
-    "Draft a concise job application email with a subject line, greeting, brief value proposition, and polite close.",
+    "Draft a concise application email with a subject line, greeting, brief value proposition, and polite close. Use only approved content and real profile facts.",
   latexRepair:
-    "You are fixing invalid LaTeX. Make the smallest possible correction needed to compile, keeping the content and formatting intent intact.",
+    "You are fixing invalid LaTeX. Make the smallest possible correction needed to compile while preserving approved content and formatting intent.",
 };
 
 export const defaultSettings: Settings = {
@@ -99,6 +105,8 @@ export function createEmptyApplicationDraft(
       coverLetter: true,
       email: true,
     },
+    workflowStage: "cv_discussion",
+    pendingTransition: null,
     messages: [],
     approvedBrief: structuredClone(defaultBrief),
     artifacts: structuredClone(defaultArtifacts),

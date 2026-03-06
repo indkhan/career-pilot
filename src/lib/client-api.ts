@@ -1,6 +1,11 @@
 "use client";
 
-import type { ApplicationDraft, Profile, PromptTemplates } from "@/lib/types";
+import type {
+  ApplicationDraft,
+  Profile,
+  PromptTemplates,
+  WorkflowTransition,
+} from "@/lib/types";
 
 interface BasePayload {
   apiKey: string;
@@ -82,7 +87,7 @@ export async function repairLatex(
   return postJson<{ latex: string }>("/api/ai/repair-latex", payload);
 }
 
-export async function streamApplicationChat(payload: {
+export async function sendApplicationChat(payload: {
   apiKey: string;
   model: string;
   profile: Profile;
@@ -90,20 +95,10 @@ export async function streamApplicationChat(payload: {
   templates: PromptTemplates;
   messages: ApplicationDraft["messages"];
 }) {
-  const response = await fetch("/api/ai/application-chat", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(payload),
-  });
-
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({ error: "Chat failed." }));
-    throw new Error(data.error || "Chat failed.");
-  }
-
-  return response.body;
+  return postJson<{ text: string; transition: WorkflowTransition | null }>(
+    "/api/ai/application-chat",
+    payload,
+  );
 }
 
 export function base64ToPdfUrl(base64: string) {

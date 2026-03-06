@@ -49,13 +49,41 @@ export interface ExtraFile {
 export interface PromptTemplates {
   profileParsing: string;
   jobAnalysis: string;
-  cvChat: string;
+  chatSystemCore: string;
+  chatStageCvDiscussion: string;
+  chatStageCoverLetterDiscussion: string;
+  chatStageEmailDiscussion: string;
   cvPreview: string;
   cvLatex: string;
   coverLetterPreview: string;
   coverLetterLatex: string;
   emailDraft: string;
   latexRepair: string;
+}
+
+export type WorkflowStage =
+  | "cv_discussion"
+  | "cv_preview_review"
+  | "cv_pdf_review"
+  | "cover_letter_discussion"
+  | "cover_letter_preview_review"
+  | "cover_letter_pdf_review"
+  | "email_discussion"
+  | "complete";
+
+export type WorkflowTransitionType =
+  | "complete_cv_discussion"
+  | "complete_cv_preview_review"
+  | "complete_cv_pdf_review"
+  | "complete_cover_letter_discussion"
+  | "complete_cover_letter_preview_review"
+  | "complete_cover_letter_pdf_review"
+  | "complete_email_stage"
+  | "complete_application";
+
+export interface WorkflowTransition {
+  type: WorkflowTransitionType;
+  reason: string;
 }
 
 export interface Settings {
@@ -122,6 +150,8 @@ export interface ApplicationDraft {
   roleTitle: string;
   jobDescription: string;
   toggles: ApplicationToggles;
+  workflowStage: WorkflowStage;
+  pendingTransition: WorkflowTransition | null;
   messages: ChatMessage[];
   approvedBrief: ApprovedBrief;
   artifacts: ApplicationArtifacts;

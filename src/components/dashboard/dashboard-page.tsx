@@ -16,6 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { createEmptyApplicationDraft } from "@/lib/defaults";
 import { useApplicationsStore, useProfileStore, useSettingsStore } from "@/lib/storage";
 import { formatDate } from "@/lib/utils";
+import { getInitialWorkflowStage } from "@/lib/workflow";
 
 export function DashboardPage() {
   const router = useRouter();
@@ -54,6 +55,8 @@ export function DashboardPage() {
       const draft = createEmptyApplicationDraft(companyName.trim(), roleTitle.trim());
       draft.jobDescription = jobDescription.trim();
       draft.toggles = toggles;
+      draft.workflowStage = getInitialWorkflowStage(toggles);
+      draft.pendingTransition = null;
       await save(draft);
       router.push(`/applications/${draft.id}`);
     } catch (error) {

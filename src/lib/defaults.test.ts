@@ -17,6 +17,8 @@ describe("defaults", () => {
       coverLetter: true,
       email: true,
     });
+    expect(draft.workflowStage).toBe("cv_discussion");
+    expect(draft.pendingTransition).toBeNull();
     expect(draft.artifacts.cvLatex).toBe("");
   });
 });

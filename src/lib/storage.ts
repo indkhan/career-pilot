@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState, startTransition } from "react";
 import { db, ensureSeedData } from "@/lib/db";
 import { defaultProfile, defaultSettings } from "@/lib/defaults";
 import type { AppExport, ApplicationDraft, Profile, Settings } from "@/lib/types";
+import { normalizeApplicationDraft, normalizeSettings } from "@/lib/workflow";
 
 function useLiveValue<T>(loader: () => Promise<T>, initialValue: T) {
   const [value, setValue] = useState(initialValue);
@@ -40,7 +41,7 @@ function useLiveValue<T>(loader: () => Promise<T>, initialValue: T) {
 
 export function useSettingsStore() {
   const loader = useCallback(
-    async () => (await db.settings.get("settings")) ?? defaultSettings,
+    async () => normalizeSettings((await db.settings.get("settings")) ?? defaultSettings),
     [],
   );
   const state = useLiveValue(
@@ -49,7 +50,7 @@ export function useSettingsStore() {
   );
 
   const save = async (next: Settings) => {
-    await db.settings.put(next);
+    await db.settings.put(normalizeSettings(next));
   };
 
   return { settings: state.value, isReady: state.isReady, save };
@@ -77,7 +78,10 @@ export function useProfileStore() {
 
 export function useApplicationsStore() {
   const loader = useCallback(
-    async () => (await db.applications.orderBy("updatedAt").reverse().toArray()) ?? [],
+    async () =>
+      ((await db.applications.orderBy("updatedAt").reverse().toArray()) ?? []).map(
+        normalizeApplicationDraft,
+      ),
     [],
   );
   const state = useLiveValue(
@@ -87,7 +91,7 @@ export function useApplicationsStore() {
 
   const save = async (draft: ApplicationDraft) => {
     await db.applications.put({
-      ...draft,
+      ...normalizeApplicationDraft(draft),
       updatedAt: new Date().toISOString(),
     });
   };
@@ -96,7 +100,10 @@ export function useApplicationsStore() {
     await db.applications.delete(id);
   };
 
-  const getById = async (id: string) => db.applications.get(id);
+  const getById = async (id: string) => {
+    const draft = await db.applications.get(id);
+    return draft ? normalizeApplicationDraft(draft) : undefined;
+  };
 
   return {
     applications: state.value,
@@ -110,9 +117,9 @@ export function useApplicationsStore() {
 export async function exportAppData(): Promise<AppExport> {
   await ensureSeedData();
 
-  const settings = (await db.settings.get("settings")) ?? defaultSettings;
+  const settings = normalizeSettings((await db.settings.get("settings")) ?? defaultSettings);
   const profile = (await db.profile.get("profile")) ?? defaultProfile;
-  const applications = await db.applications.toArray();
+  const applications = (await db.applications.toArray()).map(normalizeApplicationDraft);
 
   return {
     settings,
@@ -124,9 +131,9 @@ export async function exportAppData(): Promise<AppExport> {
 
 export async function importAppData(data: AppExport) {
   await db.transaction("rw", db.settings, db.profile, db.applications, async () => {
-    await db.settings.put(data.settings);
+    await db.settings.put(normalizeSettings(data.settings));
     await db.profile.put(data.profile);
     await db.applications.clear();
-    await db.applications.bulkPut(data.applications);
+    await db.applications.bulkPut(data.applications.map(normalizeApplicationDraft));
   });
 }
