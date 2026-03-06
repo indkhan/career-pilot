@@ -26,6 +26,7 @@ import { useApplicationsStore, useProfileStore, useSettingsStore } from "@/lib/s
 import {
   base64ToPdfUrl,
   compileLatex,
+  fetchProviderModels,
   generateLatexArtifact,
   generateTextArtifact,
   repairLatex,
@@ -35,7 +36,7 @@ import type { ApplicationDraft, ChatMessage, WorkflowStage } from "@/lib/types";
 import { cn, formatDate, makeId } from "@/lib/utils";
 import {
   getDiscussionStageLabel,
-  getActiveApiKey,
+  getDraftModelConfig,
   getNextStageAfterCoverLetter,
   getNextStageAfterCv,
   getStageDescription,
@@ -134,6 +135,10 @@ function getDiscussionResetMessage(kind: PreviewKind) {
   return kind === "cv"
     ? "Okay, let's revise the CV strategy. Tell me what should change before we generate again."
     : "Okay, let's revise the cover letter strategy before we generate another version.";
+}
+
+function sameModelList(left: string[], right: string[]) {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
 function StageChip({
@@ -239,6 +244,8 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
     cv: "",
     coverLetter: "",
   });
+  const [availableModels, setAvailableModels] = useState<string[]>([]);
+  const [loadingModels, setLoadingModels] = useState(false);
   const threadRef = useRef<HTMLDivElement>(null);
 
   const ready = appsReady && profileReady && settingsReady;
@@ -318,7 +325,8 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
     () => draft?.messages.some((message) => message.role === "assistant" && message.content.trim()) ?? false,
     [draft?.messages],
   );
-  const activeApiKey = getActiveApiKey(settings);
+  const modelConfig = draft ? getDraftModelConfig(draft, settings) : null;
+  const activeApiKey = modelConfig?.apiKey ?? "";
 
   const stageLabel = draft ? getDiscussionStageLabel(draft.workflowStage) : "";
   const stageDescription = draft ? getStageDescription(draft.workflowStage) : "";
@@ -328,10 +336,81 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
     await save(next);
   }
 
+  useEffect(() => {
+    if (!draft) {
+      return;
+    }
+
+    const currentDraft = draft;
+    const currentProvider = currentDraft.providerOverride ?? settings.provider;
+    const currentModel = currentDraft.modelOverride || settings.defaultModel;
+    const apiKey =
+      currentProvider === "groq" ? settings.groqApiKey : settings.googleApiKey;
+    if (!apiKey.trim()) {
+      const fallbackModels = [currentModel];
+      setAvailableModels((current) =>
+        sameModelList(current, fallbackModels) ? current : fallbackModels,
+      );
+      setLoadingModels(false);
+      return;
+    }
+
+    let cancelled = false;
+
+    async function loadModels() {
+      try {
+        setLoadingModels(true);
+        const result = await fetchProviderModels({
+          provider: currentProvider,
+          apiKey,
+        });
+        if (cancelled) return;
+        setAvailableModels((current) =>
+          sameModelList(current, result.models) ? current : result.models,
+        );
+        if (
+          !currentModel ||
+          !result.models.includes(currentModel)
+        ) {
+          const nextDraft = {
+            ...currentDraft,
+            modelOverride: result.defaultModel,
+          };
+          setDraft(nextDraft);
+          await save(nextDraft);
+        }
+      } catch {
+        if (!cancelled) {
+          const fallbackModels = [currentModel];
+          setAvailableModels((current) =>
+            sameModelList(current, fallbackModels) ? current : fallbackModels,
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingModels(false);
+        }
+      }
+    }
+
+    void loadModels();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    draft,
+    save,
+    settings.defaultModel,
+    settings.googleApiKey,
+    settings.groqApiKey,
+    settings.provider,
+  ]);
+
   async function sendMessage(content: string) {
     if (!draft || !content.trim()) return;
 
-    if (!activeApiKey) {
+    if (!activeApiKey || !modelConfig) {
       toast.error("Add a provider key in Profile first.");
       return;
     }
@@ -361,9 +440,9 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
       setChatInput("");
 
       const response = await sendApplicationChat({
-        provider: settings.provider,
+        provider: modelConfig.provider,
         apiKey: activeApiKey,
-        model: settings.defaultModel,
+        model: modelConfig.model,
         profile,
         draft: optimistic,
         templates: settings.promptTemplates,
@@ -419,7 +498,7 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
     route: string,
     artifactKey: "cvPreviewText" | "coverLetterPreviewText" | "emailText",
   ) {
-    if (!draft || !activeApiKey) {
+    if (!draft || !activeApiKey || !modelConfig) {
       toast.error("Add a provider key in Profile first.");
       return;
     }
@@ -427,9 +506,9 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
     try {
       setLoadingAction(actionKey);
       const result = await generateTextArtifact(route, {
-        provider: settings.provider,
+        provider: modelConfig.provider,
         apiKey: activeApiKey,
-        model: settings.defaultModel,
+        model: modelConfig.model,
         profile,
         draft,
         templates: settings.promptTemplates,
@@ -483,16 +562,21 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
   }
 
   async function compileWithRepair(kind: PreviewKind, latex: string) {
+    const currentModelConfig = modelConfig;
+
     try {
       const compiled = await compileLatex(latex);
       return { latex: compiled.sanitizedLatex || latex, base64: compiled.base64, error: "", repairLatex: "", elapsedMs: 0 };
     } catch (error) {
       const rawError = error instanceof Error ? error.message : "Compilation failed.";
       try {
+        if (!currentModelConfig || !activeApiKey) {
+          throw new Error("Missing provider configuration for LaTeX repair.");
+        }
         const repaired = await repairLatex({
-          provider: settings.provider,
+          provider: currentModelConfig.provider,
           apiKey: activeApiKey,
-          model: settings.defaultModel,
+          model: currentModelConfig.model,
           latex,
           error: rawError,
           baseCvLatex: kind === "cv" ? profile.baseCvLatex : "",
@@ -515,7 +599,7 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
   }
 
   async function runLatexGenerator(actionKey: string, route: string, kind: PreviewKind) {
-    if (!draft || !activeApiKey) {
+    if (!draft || !activeApiKey || !modelConfig) {
       toast.error("Add a provider key in Profile first.");
       return;
     }
@@ -550,9 +634,9 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
     try {
       setLoadingAction(actionKey);
       const result = await generateLatexArtifact(route, {
-        provider: settings.provider,
+        provider: modelConfig.provider,
         apiKey: activeApiKey,
-        model: settings.defaultModel,
+        model: modelConfig.model,
         profile,
         draft: generationDraft,
         templates: settings.promptTemplates,
@@ -730,6 +814,7 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
                     <StageChip label="Email" status={emailStep ?? "pending"} />
                   ) : null}
                 </div>
+
               </div>
             </header>
 
@@ -1281,6 +1366,64 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
             <div className="border-t border-white/8 bg-[#090c12]/96 px-4 py-4 backdrop-blur sm:px-6">
               <div className="mx-auto flex w-full max-w-4xl flex-col gap-3">
                 <div className="rounded-[30px] border border-white/10 bg-white/[0.04] p-3">
+                  <div className="mb-3 grid gap-3 rounded-[24px] border border-white/10 bg-black/20 p-3 md:grid-cols-[11rem_minmax(0,1fr)]">
+                    <div className="space-y-2">
+                      <div className="text-[11px] uppercase tracking-[0.24em] text-white/42">
+                        Model provider
+                      </div>
+                      <select
+                        className="flex h-11 w-full rounded-full border border-white/10 bg-white/5 px-4 text-sm text-white outline-none"
+                        value={modelConfig?.provider ?? settings.provider}
+                        onChange={(event) =>
+                          void persist({
+                            ...draft,
+                            providerOverride: event.target.value as typeof settings.provider,
+                            modelOverride:
+                              event.target.value === "groq"
+                                ? "moonshotai/kimi-k2-instruct-0905"
+                                : "gemini-3-flash",
+                          })
+                        }
+                      >
+                        <option value="groq">Groq</option>
+                        <option value="google">Google</option>
+                      </select>
+                    </div>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="text-[11px] uppercase tracking-[0.24em] text-white/42">
+                          Model
+                        </div>
+                        <div className="text-xs text-white/45">
+                          {loadingModels ? "Refreshing models..." : "Switch while you chat"}
+                        </div>
+                      </div>
+                      <select
+                        className="flex h-11 w-full rounded-full border border-white/10 bg-white/5 px-4 text-sm text-white outline-none"
+                        value={modelConfig?.model ?? settings.defaultModel}
+                        onChange={(event) =>
+                          void persist({
+                            ...draft,
+                            modelOverride: event.target.value,
+                          })
+                        }
+                      >
+                        {(availableModels.length > 0
+                          ? availableModels
+                          : [modelConfig?.model ?? settings.defaultModel]
+                        ).map((modelId) => (
+                          <option key={modelId} value={modelId}>
+                            {modelId}
+                          </option>
+                        ))}
+                      </select>
+                      {!activeApiKey ? (
+                        <div className="text-xs text-amber-200/80">
+                          Add the API key for this provider in Profile to use it here.
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
                   <Textarea
                     className="min-h-[8rem] border-none bg-transparent px-2 py-2 text-white shadow-none focus-visible:ring-0"
                     placeholder="Keep the conversation going. Ask for stronger positioning, fewer changes, or tell the assistant when you are ready."

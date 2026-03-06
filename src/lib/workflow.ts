@@ -3,6 +3,7 @@ import type {
   ApplicationArtifacts,
   ApplicationDraft,
   ApplicationToggles,
+  LlmProvider,
   Settings,
   WorkflowStage,
   WorkflowTransition,
@@ -95,6 +96,24 @@ export function getActiveApiKey(settings: Settings) {
   return settings.provider === "groq" ? settings.groqApiKey : settings.googleApiKey;
 }
 
+export function getApiKeyForProvider(settings: Settings, provider: LlmProvider) {
+  return provider === "groq" ? settings.groqApiKey : settings.googleApiKey;
+}
+
+export function getDraftModelConfig(
+  draft: Pick<ApplicationDraft, "providerOverride" | "modelOverride">,
+  settings: Settings,
+) {
+  const provider = draft.providerOverride ?? settings.provider;
+  const model = draft.modelOverride || settings.defaultModel;
+
+  return {
+    provider,
+    model,
+    apiKey: getApiKeyForProvider(settings, provider),
+  };
+}
+
 export function normalizeArtifacts(
   artifacts: Partial<ApplicationArtifacts> | undefined,
 ): ApplicationArtifacts {
@@ -126,6 +145,8 @@ export function normalizeApplicationDraft(
     companyName: draft.companyName ?? "",
     roleTitle: draft.roleTitle ?? "",
     jobDescription: draft.jobDescription ?? "",
+    providerOverride: draft.providerOverride ?? null,
+    modelOverride: draft.modelOverride ?? "",
     toggles,
     workflowStage: draft.workflowStage ?? getInitialWorkflowStage(toggles),
     pendingTransition: draft.pendingTransition ?? null,

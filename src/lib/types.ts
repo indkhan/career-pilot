@@ -158,6 +158,8 @@ export interface ApplicationDraft {
   companyName: string;
   roleTitle: string;
   jobDescription: string;
+  providerOverride: LlmProvider | null;
+  modelOverride: string;
   toggles: ApplicationToggles;
   workflowStage: WorkflowStage;
   pendingTransition: WorkflowTransition | null;

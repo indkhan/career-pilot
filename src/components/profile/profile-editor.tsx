@@ -78,6 +78,15 @@ export function ProfileEditor() {
     return `${complete}/4 essentials ready`;
   }, [activeApiKey, draftProfile]);
 
+  async function updateSettings(next: Settings) {
+    setDraftSettings(next);
+    try {
+      await saveSettings(next);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to save settings.");
+    }
+  }
+
   const loadModels = useCallback(async () => {
     if (!activeApiKey.trim()) {
       setAvailableModels([]);
@@ -313,14 +322,14 @@ export function ProfileEditor() {
                       className="flex h-11 w-full rounded-full border border-black/10 bg-white px-4 text-sm outline-none dark:border-white/10 dark:bg-white/5"
                       value={draftSettings.provider}
                       onChange={(event) =>
-                        setDraftSettings((current) => ({
-                          ...current,
+                        void updateSettings({
+                          ...draftSettings,
                           provider: event.target.value as Settings["provider"],
                           defaultModel:
                             event.target.value === "groq"
                               ? "moonshotai/kimi-k2-instruct-0905"
                               : "gemini-3-flash",
-                        }))
+                        })
                       }
                     >
                       <option value="groq">Groq</option>
@@ -336,12 +345,12 @@ export function ProfileEditor() {
                       type="password"
                       value={activeApiKey}
                       onChange={(event) =>
-                        setDraftSettings((current) => ({
-                          ...current,
-                          ...(current.provider === "groq"
+                        void updateSettings({
+                          ...draftSettings,
+                          ...(draftSettings.provider === "groq"
                             ? { groqApiKey: event.target.value }
                             : { googleApiKey: event.target.value }),
-                        }))
+                        })
                       }
                     />
                   </div>
@@ -353,10 +362,10 @@ export function ProfileEditor() {
                         className="flex h-11 w-full rounded-full border border-black/10 bg-white px-4 text-sm outline-none dark:border-white/10 dark:bg-white/5"
                         value={draftSettings.defaultModel}
                         onChange={(event) =>
-                          setDraftSettings((current) => ({
-                            ...current,
+                          void updateSettings({
+                            ...draftSettings,
                             defaultModel: event.target.value,
-                          }))
+                          })
                         }
                       >
                         {availableModels.map((modelId) => (
@@ -370,10 +379,10 @@ export function ProfileEditor() {
                         id="defaultModel"
                         value={draftSettings.defaultModel}
                         onChange={(event) =>
-                          setDraftSettings((current) => ({
-                            ...current,
+                          void updateSettings({
+                            ...draftSettings,
                             defaultModel: event.target.value,
-                          }))
+                          })
                         }
                       />
                     )}

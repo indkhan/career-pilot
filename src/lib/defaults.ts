@@ -108,6 +108,8 @@ export function createEmptyApplicationDraft(
     companyName,
     roleTitle,
     jobDescription: "",
+    providerOverride: null,
+    modelOverride: "",
     toggles: {
       cv: true,
       coverLetter: true,

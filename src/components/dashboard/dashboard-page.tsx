@@ -54,6 +54,8 @@ export function DashboardPage() {
       setIsCreating(true);
       const draft = createEmptyApplicationDraft(companyName.trim(), roleTitle.trim());
       draft.jobDescription = jobDescription.trim();
+      draft.providerOverride = settings.provider;
+      draft.modelOverride = settings.defaultModel;
       draft.toggles = toggles;
       draft.workflowStage = getInitialWorkflowStage(toggles);
       draft.pendingTransition = null;
@@ -69,7 +71,7 @@ export function DashboardPage() {
   return (
     <SiteShell
       title="Application workspace"
-      description="Start a draft, discuss changes with AI, lock the brief, and generate only the documents each company actually asks for."
+      description="Start a new application first. Recent drafts stay in the sidebar so the main page stays focused on the next role."
       actions={<Badge>{profileHealth}/4 profile essentials ready</Badge>}
     >
       {!ready ? (
@@ -79,62 +81,49 @@ export function DashboardPage() {
           </CardContent>
         </Card>
       ) : (
-        <div className="grid gap-6 xl:grid-cols-[1.05fr_0.95fr]">
-          <div className="space-y-6">
+        <div className="grid gap-6 xl:grid-cols-[20rem_minmax(0,1fr)]">
+          <aside className="space-y-6">
             <Card className="border-black/5 bg-stone-950 text-stone-50 dark:border-white/8">
               <CardHeader>
-                <CardTitle className="font-display text-3xl">One profile, many tailored outputs</CardTitle>
+                <CardTitle className="font-display text-2xl">Recent drafts</CardTitle>
                 <CardDescription className="text-stone-300/72">
-                  Your base CV stays unchanged. Each application stores its own variant CV, cover letter, and email draft.
+                  Open an old application without losing focus on creating the next one.
                 </CardDescription>
               </CardHeader>
-              <CardContent className="flex flex-wrap items-center gap-3">
+              <CardContent className="space-y-3">
                 <Link href="/profile">
-                  <Button>Open profile</Button>
+                  <Button className="w-full justify-center">Open profile</Button>
                 </Link>
-                <Badge variant="secondary">Default model: {settings.defaultModel}</Badge>
-              </CardContent>
-            </Card>
-
-            <Card className="border-black/5 bg-white/75 dark:border-white/8 dark:bg-white/5">
-              <CardHeader>
-                <CardTitle>Recent drafts</CardTitle>
-                <CardDescription>
-                  Jump back into an application chat or regenerate artifacts.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
+                <Badge variant="secondary" className="w-full justify-center">
+                  {settings.provider} / {settings.defaultModel}
+                </Badge>
                 {applications.length === 0 ? (
-                  <div className="rounded-[28px] border border-dashed border-black/10 px-6 py-12 text-center text-sm text-[var(--muted)] dark:border-white/10">
-                    No drafts yet. Start one from the panel on the right.
+                  <div className="rounded-[24px] border border-dashed border-white/12 px-4 py-8 text-center text-sm text-stone-300/72">
+                    No drafts yet.
                   </div>
                 ) : (
                   applications.map((application) => (
-                    <div
-                      key={application.id}
-                      className="flex flex-col gap-3 rounded-[28px] border border-black/5 bg-white/70 p-5 dark:border-white/8 dark:bg-white/6 sm:flex-row sm:items-center sm:justify-between"
-                    >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2 text-sm text-[var(--muted)]">
-                          <BriefcaseBusiness className="size-4" />
-                          {formatDate(application.updatedAt)}
-                        </div>
-                        <div className="text-lg font-semibold">
-                          {application.companyName} · {application.roleTitle}
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {application.toggles.cv ? <Badge>CV</Badge> : null}
-                          {application.toggles.coverLetter ? <Badge variant="secondary">CL</Badge> : null}
-                          {application.toggles.email ? <Badge variant="secondary">Email</Badge> : null}
-                        </div>
+                    <div key={application.id} className="rounded-[24px] border border-white/10 bg-white/8 p-4">
+                      <div className="flex items-center gap-2 text-xs uppercase tracking-[0.2em] text-stone-300/55">
+                        <BriefcaseBusiness className="size-3.5" />
+                        {formatDate(application.updatedAt)}
                       </div>
-                      <div className="flex flex-wrap gap-3">
-                        <Link href={`/applications/${application.id}`}>
-                          <Button variant="secondary">Open</Button>
+                      <div className="mt-2 text-base font-semibold">
+                        {application.companyName} / {application.roleTitle}
+                      </div>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {application.toggles.cv ? <Badge>CV</Badge> : null}
+                        {application.toggles.coverLetter ? <Badge variant="secondary">CL</Badge> : null}
+                        {application.toggles.email ? <Badge variant="secondary">Email</Badge> : null}
+                      </div>
+                      <div className="mt-4 flex gap-2">
+                        <Link href={`/applications/${application.id}`} className="flex-1">
+                          <Button variant="secondary" className="w-full justify-center">
+                            Open
+                          </Button>
                         </Link>
                         <Button variant="ghost" onClick={() => void remove(application.id)}>
                           <Trash2 />
-                          Delete
                         </Button>
                       </div>
                     </div>
@@ -142,16 +131,16 @@ export function DashboardPage() {
                 )}
               </CardContent>
             </Card>
-          </div>
+          </aside>
 
           <Card className="border-black/5 bg-white/75 dark:border-white/8 dark:bg-white/5">
             <CardHeader>
-              <CardTitle>Start a new application</CardTitle>
+              <CardTitle className="font-display text-3xl">Start a new application</CardTitle>
               <CardDescription>
-                Paste the full job description and decide which artifacts should be part of this draft.
+                Paste the full job description, choose the outputs you need, and create a draft that starts with your current provider and model. You can switch them inside the application later.
               </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="space-y-5">
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-2">
                   <div className="text-sm font-medium">Company</div>
@@ -162,14 +151,16 @@ export function DashboardPage() {
                   <Input value={roleTitle} onChange={(event) => setRoleTitle(event.target.value)} />
                 </div>
               </div>
+
               <div className="space-y-2">
                 <div className="text-sm font-medium">Job description</div>
                 <Textarea
-                  className="min-h-[20rem]"
+                  className="min-h-[22rem]"
                   value={jobDescription}
                   onChange={(event) => setJobDescription(event.target.value)}
                 />
               </div>
+
               <div className="grid gap-3 rounded-[28px] border border-black/5 bg-black/[0.02] p-4 dark:border-white/8 dark:bg-white/[0.04]">
                 {(
                   [
@@ -178,7 +169,7 @@ export function DashboardPage() {
                     ["email", "Application email"],
                   ] as const
                 ).map(([key, label]) => (
-                  <div key={key} className="flex items-center justify-between">
+                  <div key={key} className="flex items-center justify-between gap-4">
                     <div>
                       <div className="font-medium">{label}</div>
                       <div className="text-sm text-[var(--muted)]">
@@ -201,10 +192,7 @@ export function DashboardPage() {
                   </div>
                 ))}
               </div>
-              <Button onClick={() => void handleCreate()} disabled={isCreating}>
-                {isCreating ? <LoaderCircle className="animate-spin" /> : <Plus />}
-                Create draft
-              </Button>
+
               <div className="rounded-[24px] border border-black/5 bg-white/70 px-4 py-4 text-sm text-[var(--muted)] dark:border-white/8 dark:bg-white/6">
                 <div className="flex items-center gap-2 font-medium text-[var(--foreground)]">
                   <Sparkles className="size-4 text-amber-400" />
@@ -215,6 +203,11 @@ export function DashboardPage() {
                 <div>3. Generate plain-text previews first.</div>
                 <div>4. Generate final LaTeX and PDF only after you like the preview.</div>
               </div>
+
+              <Button onClick={() => void handleCreate()} disabled={isCreating}>
+                {isCreating ? <LoaderCircle className="animate-spin" /> : <Plus />}
+                Create draft
+              </Button>
             </CardContent>
           </Card>
         </div>
