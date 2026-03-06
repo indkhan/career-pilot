@@ -82,9 +82,16 @@ export function normalizeSettings(settings: Settings): Settings {
 export function normalizeArtifacts(
   artifacts: Partial<ApplicationArtifacts> | undefined,
 ): ApplicationArtifacts {
-  return {
+  const normalized = {
     ...defaultArtifacts,
     ...artifacts,
+  };
+
+  return {
+    ...normalized,
+    cvPreviewDraftText: normalized.cvPreviewDraftText || normalized.cvPreviewText,
+    coverLetterPreviewDraftText:
+      normalized.coverLetterPreviewDraftText || normalized.coverLetterPreviewText,
   };
 }
 

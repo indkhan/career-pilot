@@ -1,18 +1,27 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, LoaderCircle } from "lucide-react";
+import {
+  ArrowLeft,
+  Bot,
+  CheckCheck,
+  Copy,
+  Download,
+  Eye,
+  FileText,
+  LoaderCircle,
+  Mail,
+  RefreshCcw,
+  SendHorizontal,
+  Sparkles,
+} from "lucide-react";
 import { toast } from "sonner";
 
-import { BriefPanel } from "@/components/application/brief-panel";
-import { ChatPanel } from "@/components/application/chat-panel";
 import { DocumentPreview } from "@/components/application/document-preview";
-import { DocumentsPanel } from "@/components/application/documents-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import { useApplicationsStore, useProfileStore, useSettingsStore } from "@/lib/storage";
 import {
   base64ToPdfUrl,
@@ -22,8 +31,8 @@ import {
   repairLatex,
   sendApplicationChat,
 } from "@/lib/client-api";
-import type { ApplicationDraft, ChatMessage } from "@/lib/types";
-import { formatDate, makeId } from "@/lib/utils";
+import type { ApplicationDraft, ChatMessage, WorkflowStage } from "@/lib/types";
+import { cn, formatDate, makeId } from "@/lib/utils";
 import {
   getDiscussionStageLabel,
   getNextStageAfterCoverLetter,
@@ -32,11 +41,187 @@ import {
   normalizeApplicationDraft,
 } from "@/lib/workflow";
 
+type PreviewKind = "cv" | "coverLetter";
+type StepKey = "cv" | "coverLetter" | "email";
+type StepStatus = "pending" | "active" | "complete";
+
+const stageOrder: WorkflowStage[] = [
+  "cv_discussion",
+  "cv_preview_review",
+  "cv_pdf_review",
+  "cover_letter_discussion",
+  "cover_letter_preview_review",
+  "cover_letter_pdf_review",
+  "email_discussion",
+  "complete",
+];
+
 function downloadPdf(base64: string, filename: string) {
   const link = document.createElement("a");
   link.href = `data:application/pdf;base64,${base64}`;
   link.download = filename;
   link.click();
+}
+
+function getStepStatus(stage: WorkflowStage, step: StepKey): StepStatus {
+  const currentIndex = stageOrder.indexOf(stage);
+  const ranges: Record<StepKey, [number, number]> = {
+    cv: [0, 2],
+    coverLetter: [3, 5],
+    email: [6, 6],
+  };
+  const [start, end] = ranges[step];
+
+  if (currentIndex < start) return "pending";
+  if (currentIndex > end || stage === "complete") return "complete";
+  return "active";
+}
+
+function appendAssistantMessage(draft: ApplicationDraft, content: string): ApplicationDraft {
+  if (!content.trim()) {
+    return draft;
+  }
+
+  return {
+    ...draft,
+    messages: [
+      ...draft.messages,
+      {
+        id: makeId("msg"),
+        role: "assistant",
+        content,
+        createdAt: new Date().toISOString(),
+      },
+    ],
+  };
+}
+
+function getPreviewValues(draft: ApplicationDraft, kind: PreviewKind) {
+  if (kind === "cv") {
+    return {
+      previewText: draft.artifacts.cvPreviewText,
+      draftText: draft.artifacts.cvPreviewDraftText,
+      pdfBase64: draft.artifacts.cvPdfBase64,
+      compileError: draft.artifacts.cvCompileError,
+      latex: draft.artifacts.cvLatex,
+    };
+  }
+
+  return {
+    previewText: draft.artifacts.coverLetterPreviewText,
+    draftText: draft.artifacts.coverLetterPreviewDraftText,
+    pdfBase64: draft.artifacts.coverLetterPdfBase64,
+    compileError: draft.artifacts.coverLetterCompileError,
+    latex: draft.artifacts.coverLetterLatex,
+  };
+}
+
+function getNextStageMessage(stage: WorkflowStage) {
+  switch (stage) {
+    case "cover_letter_discussion":
+      return "CV is done. Next, let's talk through the cover letter before generating it.";
+    case "email_discussion":
+      return "The document stage is done. Next, let's write the application email.";
+    case "complete":
+      return "Everything you selected is complete. You can download the PDFs here and reopen this draft anytime for revisions.";
+    default:
+      return "";
+  }
+}
+
+function getDiscussionResetMessage(kind: PreviewKind) {
+  return kind === "cv"
+    ? "Okay, let's revise the CV strategy. Tell me what should change before we generate again."
+    : "Okay, let's revise the cover letter strategy before we generate another version.";
+}
+
+function StageChip({
+  label,
+  status,
+}: {
+  label: string;
+  status: StepStatus;
+}) {
+  return (
+    <div
+      className={cn(
+        "rounded-full border px-3 py-2 text-xs font-medium uppercase tracking-[0.22em]",
+        status === "active" &&
+          "border-amber-300/35 bg-amber-300/12 text-amber-100 shadow-[0_0_0_1px_rgba(251,191,36,0.12)]",
+        status === "complete" && "border-emerald-400/25 bg-emerald-400/12 text-emerald-100",
+        status === "pending" && "border-white/10 bg-white/[0.04] text-white/52",
+      )}
+    >
+      {label}
+    </div>
+  );
+}
+
+function ThreadBubble({
+  message,
+  isLoading,
+}: {
+  message: ChatMessage;
+  isLoading?: boolean;
+}) {
+  const isAssistant = message.role === "assistant";
+
+  return (
+    <div className={cn("flex", isAssistant ? "justify-start" : "justify-end")}>
+      <div
+        className={cn(
+          "max-w-[92%] rounded-[28px] border px-4 py-4 sm:max-w-[85%]",
+          isAssistant
+            ? "border-white/10 bg-white/[0.055] text-white"
+            : "border-amber-300/25 bg-amber-300 text-stone-950 shadow-[0_20px_60px_-36px_rgba(251,191,36,0.95)]",
+        )}
+      >
+        <div className="mb-2 text-[11px] uppercase tracking-[0.24em] opacity-60">
+          {isAssistant ? "Assistant" : "You"}
+        </div>
+        {isLoading ? (
+          <div className="flex items-center gap-2 text-sm text-white/72">
+            <LoaderCircle className="size-4 animate-spin" />
+            Thinking...
+          </div>
+        ) : (
+          <div className="whitespace-pre-wrap text-sm leading-6">{message.content}</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ThreadCard({
+  badge,
+  title,
+  description,
+  children,
+  className,
+}: {
+  badge: string;
+  title: string;
+  description?: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        "rounded-[32px] border border-white/10 bg-white/[0.045] p-5 text-white shadow-[0_24px_80px_-56px_rgba(0,0,0,0.8)]",
+        className,
+      )}
+    >
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <Badge>{badge}</Badge>
+          <div className="text-xl font-semibold tracking-tight">{title}</div>
+          {description ? <p className="max-w-2xl text-sm text-white/62">{description}</p> : null}
+        </div>
+      </div>
+      {children}
+    </div>
+  );
 }
 
 export function ApplicationWorkspace({ applicationId }: { applicationId: string }) {
@@ -45,10 +230,15 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
   const { settings, isReady: settingsReady } = useSettingsStore();
   const [draft, setDraft] = useState<ApplicationDraft | null>(null);
   const [chatInput, setChatInput] = useState("");
-  const [activeTab, setActiveTab] = useState("chat");
   const [loadingAction, setLoadingAction] = useState<string | null>(null);
-  const [previewKind, setPreviewKind] = useState<"cv" | "coverLetter" | null>(null);
+  const [previewKind, setPreviewKind] = useState<PreviewKind | null>(null);
   const [pdfUrls, setPdfUrls] = useState({ cv: "", coverLetter: "" });
+  const [showFullJobDescription, setShowFullJobDescription] = useState(false);
+  const [previewEditors, setPreviewEditors] = useState({
+    cv: "",
+    coverLetter: "",
+  });
+  const threadRef = useRef<HTMLDivElement>(null);
 
   const ready = appsReady && profileReady && settingsReady;
 
@@ -56,6 +246,7 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
     if (!appsReady) {
       return;
     }
+
     const nextDraft = applications.find((application) => application.id === applicationId);
     setDraft(nextDraft ? normalizeApplicationDraft(nextDraft) : null);
   }, [applicationId, applications, appsReady]);
@@ -75,15 +266,60 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
     };
   }, [draft?.artifacts.coverLetterPdfBase64, draft?.artifacts.cvPdfBase64]);
 
-  const statusBadges = useMemo(
+  useEffect(() => {
+    if (!draft) {
+      return;
+    }
+
+    setPreviewEditors({
+      cv: draft.artifacts.cvPreviewDraftText,
+      coverLetter: draft.artifacts.coverLetterPreviewDraftText,
+    });
+  }, [draft]);
+
+  useEffect(() => {
+    const container = threadRef.current;
+    if (!container) {
+      return;
+    }
+
+    requestAnimationFrame(() => {
+      container.scrollTo({
+        top: container.scrollHeight,
+        behavior: "smooth",
+      });
+    });
+  }, [
+    draft?.messages,
+    draft?.workflowStage,
+    draft?.pendingTransition,
+    draft?.artifacts.cvPreviewText,
+    draft?.artifacts.coverLetterPreviewText,
+    draft?.artifacts.cvPdfBase64,
+    draft?.artifacts.coverLetterPdfBase64,
+    draft?.artifacts.emailText,
+    loadingAction,
+  ]);
+
+  const selectedOutputs = useMemo(
     () =>
-      [
-        draft?.toggles.cv ? "CV" : null,
-        draft?.toggles.coverLetter ? "Cover letter" : null,
-        draft?.toggles.email ? "Email" : null,
-      ].filter(Boolean) as string[],
-    [draft?.toggles.coverLetter, draft?.toggles.cv, draft?.toggles.email],
+      draft
+        ? ([
+            draft.toggles.cv ? "CV" : null,
+            draft.toggles.coverLetter ? "Cover letter" : null,
+            draft.toggles.email ? "Email" : null,
+          ].filter(Boolean) as string[])
+        : [],
+    [draft],
   );
+
+  const hasAssistantReply = useMemo(
+    () => draft?.messages.some((message) => message.role === "assistant" && message.content.trim()) ?? false,
+    [draft?.messages],
+  );
+
+  const stageLabel = draft ? getDiscussionStageLabel(draft.workflowStage) : "";
+  const stageDescription = draft ? getStageDescription(draft.workflowStage) : "";
 
   async function persist(next: ApplicationDraft) {
     setDraft(next);
@@ -93,25 +329,32 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
   async function sendMessage(content: string) {
     if (!draft || !content.trim()) return;
 
+    if (!settings.geminiApiKey) {
+      toast.error("Add a Gemini key in Profile first.");
+      return;
+    }
+
+    const userContent = content.trim();
+    const userMessage: ChatMessage = {
+      id: makeId("msg"),
+      role: "user",
+      content: userContent,
+      createdAt: new Date().toISOString(),
+    };
+    const assistantMessage: ChatMessage = {
+      id: makeId("msg"),
+      role: "assistant",
+      content: "",
+      createdAt: new Date().toISOString(),
+    };
+    const optimistic = {
+      ...draft,
+      pendingTransition: null,
+      messages: [...draft.messages, userMessage, assistantMessage],
+    };
+
     try {
       setLoadingAction("chat");
-      const userMessage: ChatMessage = {
-        id: makeId("msg"),
-        role: "user",
-        content,
-        createdAt: new Date().toISOString(),
-      };
-      const assistantMessage: ChatMessage = {
-        id: makeId("msg"),
-        role: "assistant",
-        content: "",
-        createdAt: new Date().toISOString(),
-      };
-      const optimistic = {
-        ...draft,
-        pendingTransition: null,
-        messages: [...draft.messages, userMessage, assistantMessage],
-      };
       await persist(optimistic);
       setChatInput("");
 
@@ -124,26 +367,54 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
         messages: optimistic.messages,
       });
 
-      const finalized = {
+      await persist({
         ...optimistic,
         pendingTransition: response.transition,
         messages: optimistic.messages.map((message) =>
           message.id === assistantMessage.id ? { ...message, content: response.text } : message,
         ),
-      };
-
-      await persist(finalized);
+      });
     } catch (error) {
+      await persist({
+        ...optimistic,
+        messages: optimistic.messages.map((message) =>
+          message.id === assistantMessage.id
+            ? {
+                ...message,
+                content: "I hit an error while responding. Try sending that again.",
+              }
+            : message,
+        ),
+      });
       toast.error(error instanceof Error ? error.message : "Chat failed.");
     } finally {
       setLoadingAction(null);
     }
   }
 
+  async function savePreviewDraft(kind: PreviewKind, value: string) {
+    if (!draft) return;
+
+    await persist({
+      ...draft,
+      artifacts:
+        kind === "cv"
+          ? {
+              ...draft.artifacts,
+              cvPreviewDraftText: value,
+            }
+          : {
+              ...draft.artifacts,
+              coverLetterPreviewDraftText: value,
+            },
+    });
+    toast.success("Preview edits saved.");
+  }
+
   async function runTextGenerator(
     actionKey: string,
     route: string,
-    artifactKey: keyof ApplicationDraft["artifacts"],
+    artifactKey: "cvPreviewText" | "coverLetterPreviewText" | "emailText",
   ) {
     if (!draft || !settings.geminiApiKey) {
       toast.error("Add a Gemini key in Profile first.");
@@ -159,21 +430,41 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
         draft,
         templates: settings.promptTemplates,
       });
+
+      const nextArtifacts =
+        artifactKey === "cvPreviewText"
+          ? {
+              ...draft.artifacts,
+              cvPreviewText: result.text,
+              cvPreviewDraftText: result.text,
+              cvLatex: "",
+              cvPdfBase64: "",
+              cvCompileError: "",
+            }
+          : artifactKey === "coverLetterPreviewText"
+            ? {
+                ...draft.artifacts,
+                coverLetterPreviewText: result.text,
+                coverLetterPreviewDraftText: result.text,
+                coverLetterLatex: "",
+                coverLetterPdfBase64: "",
+                coverLetterCompileError: "",
+              }
+            : {
+                ...draft.artifacts,
+                emailText: result.text,
+              };
+
       await persist({
         ...draft,
         pendingTransition: null,
-        artifacts: {
-          ...draft.artifacts,
-          [artifactKey]: result.text,
-        },
+        artifacts: nextArtifacts,
         workflowStage:
           route === "/api/ai/generate-cv-preview"
             ? "cv_preview_review"
             : route === "/api/ai/generate-cover-letter-preview"
               ? "cover_letter_preview_review"
-              : route === "/api/ai/generate-email"
-                ? "email_discussion"
-                : draft.workflowStage,
+              : draft.workflowStage,
       });
       toast.success("Generated.");
     } catch (error) {
@@ -183,7 +474,7 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
     }
   }
 
-  async function compileWithRepair(kind: "cv" | "coverLetter", latex: string) {
+  async function compileWithRepair(kind: PreviewKind, latex: string) {
     try {
       const compiled = await compileLatex(latex);
       return { latex, base64: compiled.base64, error: "" };
@@ -205,11 +496,38 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
     }
   }
 
-  async function runLatexGenerator(actionKey: string, route: string, kind: "cv" | "coverLetter") {
+  async function runLatexGenerator(actionKey: string, route: string, kind: PreviewKind) {
     if (!draft || !settings.geminiApiKey) {
       toast.error("Add a Gemini key in Profile first.");
       return;
     }
+
+    const editorText =
+      kind === "cv" ? previewEditors.cv.trim() : previewEditors.coverLetter.trim();
+
+    if (!editorText) {
+      toast.error("Preview text is empty.");
+      return;
+    }
+
+    const generationDraft: ApplicationDraft =
+      kind === "cv"
+        ? {
+            ...draft,
+            artifacts: {
+              ...draft.artifacts,
+              cvPreviewText: editorText,
+              cvPreviewDraftText: editorText,
+            },
+          }
+        : {
+            ...draft,
+            artifacts: {
+              ...draft.artifacts,
+              coverLetterPreviewText: editorText,
+              coverLetterPreviewDraftText: editorText,
+            },
+          };
 
     try {
       setLoadingAction(actionKey);
@@ -217,34 +535,91 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
         apiKey: settings.geminiApiKey,
         model: settings.defaultModel,
         profile,
-        draft,
+        draft: generationDraft,
         templates: settings.promptTemplates,
       });
       const compiled = await compileWithRepair(kind, result.latex);
+
       await persist({
-        ...draft,
+        ...generationDraft,
         pendingTransition: null,
         workflowStage: kind === "cv" ? "cv_pdf_review" : "cover_letter_pdf_review",
         artifacts:
           kind === "cv"
             ? {
-                ...draft.artifacts,
+                ...generationDraft.artifacts,
                 cvLatex: compiled.latex,
                 cvPdfBase64: compiled.base64,
                 cvCompileError: compiled.error,
               }
             : {
-                ...draft.artifacts,
+                ...generationDraft.artifacts,
                 coverLetterLatex: compiled.latex,
                 coverLetterPdfBase64: compiled.base64,
                 coverLetterCompileError: compiled.error,
               },
       });
-      if (!compiled.base64) toast.error("LaTeX generated, but PDF compilation failed.");
+
+      if (!compiled.base64) {
+        toast.error("LaTeX generated, but PDF compilation failed.");
+      } else {
+        toast.success("PDF ready.");
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Generation failed.");
     } finally {
       setLoadingAction(null);
+    }
+  }
+
+  async function markCurrentStageDone() {
+    if (!draft) return;
+
+    const nextStage =
+      draft.workflowStage === "cv_pdf_review"
+        ? getNextStageAfterCv(draft.toggles)
+        : draft.workflowStage === "cover_letter_pdf_review"
+          ? getNextStageAfterCoverLetter(draft.toggles)
+          : draft.workflowStage === "email_discussion"
+            ? "complete"
+            : draft.workflowStage;
+
+    const withNote = appendAssistantMessage(
+      {
+        ...draft,
+        pendingTransition: null,
+        workflowStage: nextStage,
+        status: nextStage === "complete" ? "ready" : draft.status,
+      },
+      getNextStageMessage(nextStage),
+    );
+
+    await persist(withNote);
+  }
+
+  async function moveBackToDiscussion(kind: PreviewKind) {
+    if (!draft) return;
+
+    const nextDraft = appendAssistantMessage(
+      {
+        ...draft,
+        pendingTransition: null,
+        workflowStage: kind === "cv" ? "cv_discussion" : "cover_letter_discussion",
+      },
+      getDiscussionResetMessage(kind),
+    );
+
+    await persist(nextDraft);
+  }
+
+  async function copyEmail() {
+    if (!draft?.artifacts.emailText) return;
+
+    try {
+      await navigator.clipboard.writeText(draft.artifacts.emailText);
+      toast.success("Email copied.");
+    } catch {
+      toast.error("Copy failed.");
     }
   }
 
@@ -267,213 +642,654 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
     );
   }
 
-  async function markCurrentStageDone() {
-    if (!draft) return;
-
-    const nextStage =
-      draft.workflowStage === "cv_pdf_review"
-        ? getNextStageAfterCv(draft.toggles)
-        : draft.workflowStage === "cover_letter_pdf_review"
-          ? getNextStageAfterCoverLetter(draft.toggles)
-          : draft.workflowStage === "email_discussion"
-            ? "complete"
-            : draft.workflowStage;
-
-    await persist({
-      ...draft,
-      pendingTransition: null,
-      workflowStage: nextStage,
-      status: nextStage === "complete" ? "ready" : draft.status,
-    });
-  }
-
-  async function moveBackToDiscussion(kind: "cv" | "coverLetter") {
-    if (!draft) return;
-
-    await persist({
-      ...draft,
-      pendingTransition: null,
-      workflowStage: kind === "cv" ? "cv_discussion" : "cover_letter_discussion",
-    });
-  }
-
-  const stageLabel = getDiscussionStageLabel(draft.workflowStage);
-  const stageDescription = getStageDescription(draft.workflowStage);
+  const cvStep = draft.toggles.cv ? getStepStatus(draft.workflowStage, "cv") : null;
+  const coverLetterStep = draft.toggles.coverLetter
+    ? getStepStatus(draft.workflowStage, "coverLetter")
+    : null;
+  const emailStep = draft.toggles.email ? getStepStatus(draft.workflowStage, "email") : null;
+  const activePdfUrl = previewKind === "cv" ? pdfUrls.cv : pdfUrls.coverLetter;
+  const isChatLoading = loadingAction === "chat";
+  const cvPreview = getPreviewValues(draft, "cv");
+  const coverLetterPreview = getPreviewValues(draft, "coverLetter");
 
   return (
     <>
-      <div className="min-h-screen bg-[radial-gradient(circle_at_top_left,rgba(251,191,36,0.18),transparent_22%),linear-gradient(180deg,#080a0f,#11141d)] px-4 py-4 text-white sm:px-6 lg:px-8">
-        <div className="mx-auto flex min-h-[calc(100vh-2rem)] max-w-[96rem] flex-col rounded-[36px] border border-white/8 bg-white/[0.04] backdrop-blur-2xl">
-          <header className="flex flex-col gap-5 border-b border-white/8 px-5 py-5 sm:px-8 lg:flex-row lg:items-start lg:justify-between">
-            <div className="space-y-3">
-              <Link href="/" className="inline-flex items-center gap-2 text-sm text-white/60 transition hover:text-white">
-                <ArrowLeft className="size-4" />
-                Dashboard
-              </Link>
-              <div className="space-y-1">
-                <div className="text-[11px] uppercase tracking-[0.28em] text-white/45">Application draft</div>
-                <h1 className="font-display text-3xl tracking-tight">
-                  {draft.companyName} · {draft.roleTitle}
-                </h1>
-                <p className="text-sm text-white/58">
-                  Updated {formatDate(draft.updatedAt)} · {stageLabel}: {stageDescription}
-                </p>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {statusBadges.map((badge) => (
-                <Badge key={badge}>{badge}</Badge>
-              ))}
-            </div>
-          </header>
-
-          <div className="border-b border-white/8 px-5 py-4 sm:px-8">
-            <div className="grid gap-3 rounded-[28px] border border-white/10 bg-white/[0.03] p-4 md:grid-cols-3">
-              {(
-                [
-                  ["cv", "CV"],
-                  ["coverLetter", "Cover letter"],
-                  ["email", "Email"],
-                ] as const
-              ).map(([key, label]) => (
-                <div key={key} className="flex items-center justify-between gap-4 rounded-[22px] border border-white/8 bg-black/15 px-4 py-3">
-                  <div>
-                    <div className="font-medium">{label}</div>
-                    <div className="text-sm text-white/55">
-                      {key === "cv"
-                        ? "Generate a tailored CV variant."
-                        : key === "coverLetter"
-                          ? "Preview first, then export as PDF."
-                          : "Plain text only, ready to copy."}
+      <div className="min-h-screen bg-[radial-gradient(circle_at_top_left,rgba(251,191,36,0.18),transparent_22%),linear-gradient(180deg,#080a0f,#11141d)] text-white">
+        <div className="mx-auto flex min-h-screen max-w-6xl flex-col px-4 py-4 sm:px-6 lg:px-8">
+          <div className="flex min-h-[calc(100vh-2rem)] flex-col overflow-hidden rounded-[36px] border border-white/8 bg-[#0b0e14]/92 shadow-[0_30px_120px_-70px_rgba(0,0,0,0.95)] backdrop-blur-2xl">
+            <header className="border-b border-white/8 px-5 py-5 sm:px-8">
+              <div className="flex flex-col gap-5">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="space-y-3">
+                    <Link
+                      href="/"
+                      className="inline-flex items-center gap-2 text-sm text-white/60 transition hover:text-white"
+                    >
+                      <ArrowLeft className="size-4" />
+                      Dashboard
+                    </Link>
+                    <div className="space-y-1">
+                      <div className="text-[11px] uppercase tracking-[0.28em] text-white/42">
+                        Application thread
+                      </div>
+                      <h1 className="font-display text-3xl tracking-tight">
+                        {draft.companyName} / {draft.roleTitle}
+                      </h1>
+                      <p className="text-sm text-white/58">
+                        Updated {formatDate(draft.updatedAt)} / {stageLabel}: {stageDescription}
+                      </p>
                     </div>
                   </div>
-                  <Switch
-                    checked={draft.toggles[key]}
-                    onCheckedChange={(checked) =>
-                      void persist({
-                        ...draft,
-                        toggles: {
-                          ...draft.toggles,
-                          [key]: checked,
-                        },
-                      })
+
+                  <div className="flex flex-wrap gap-2">
+                    {selectedOutputs.map((output) => (
+                      <Badge key={output}>{output}</Badge>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {draft.toggles.cv ? <StageChip label="CV" status={cvStep ?? "pending"} /> : null}
+                  {draft.toggles.coverLetter ? (
+                    <StageChip label="Cover Letter" status={coverLetterStep ?? "pending"} />
+                  ) : null}
+                  {draft.toggles.email ? (
+                    <StageChip label="Email" status={emailStep ?? "pending"} />
+                  ) : null}
+                </div>
+              </div>
+            </header>
+
+            <div ref={threadRef} className="flex-1 overflow-y-auto">
+              <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 px-4 py-6 sm:px-6 sm:py-8">
+                <ThreadCard
+                  badge="Intake"
+                  title="Job description and selected outputs"
+                  description="This draft keeps the original job description and the outputs you selected when the draft was created."
+                >
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap gap-2">
+                      {selectedOutputs.map((output) => (
+                        <Badge key={output} variant="secondary">
+                          {output}
+                        </Badge>
+                      ))}
+                    </div>
+                    <div className="rounded-[24px] border border-white/10 bg-black/20 p-4">
+                      <div className="mb-2 flex items-center justify-between gap-3">
+                        <div className="text-xs uppercase tracking-[0.24em] text-white/42">
+                          Job description
+                        </div>
+                        {hasAssistantReply ? (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setShowFullJobDescription((current) => !current)}
+                          >
+                            {showFullJobDescription ? "Collapse" : "Expand"}
+                          </Button>
+                        ) : null}
+                      </div>
+                      <div
+                        className={cn(
+                          "whitespace-pre-wrap text-sm leading-6 text-white/72",
+                          hasAssistantReply && !showFullJobDescription && "line-clamp-6",
+                        )}
+                      >
+                        {draft.jobDescription}
+                      </div>
+                    </div>
+                  </div>
+                </ThreadCard>
+
+                {draft.messages.length === 0 ? (
+                  <ThreadCard
+                    badge="Start"
+                    title="Begin with the CV discussion"
+                    description="The assistant will first decide whether your CV should stay as-is or be changed for this role."
+                    className="bg-[linear-gradient(180deg,rgba(251,191,36,0.12),rgba(255,255,255,0.035))]"
+                  >
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex items-start gap-3 text-sm text-white/70">
+                        <Bot className="mt-0.5 size-5 text-amber-300" />
+                        <div>
+                          Ask the assistant to analyze the job description against your profile and suggest whether the CV needs changes.
+                        </div>
+                      </div>
+                      <Button
+                        onClick={() =>
+                          void sendMessage(
+                            "Analyze this job description against my profile and tell me whether my CV should stay as-is or what should change first.",
+                          )
+                        }
+                        disabled={isChatLoading}
+                      >
+                        {isChatLoading ? (
+                          <LoaderCircle className="animate-spin" />
+                        ) : (
+                          <Sparkles />
+                        )}
+                        Analyze JD
+                      </Button>
+                    </div>
+                  </ThreadCard>
+                ) : null}
+
+                {draft.messages.map((message) => (
+                  <ThreadBubble
+                    key={message.id}
+                    message={message}
+                    isLoading={
+                      message.role === "assistant" && !message.content.trim() && loadingAction === "chat"
                     }
                   />
-                </div>
-              ))}
-            </div>
-          </div>
+                ))}
 
-          <div className="flex-1 px-5 py-5 sm:px-8">
-            <div className="hidden h-full gap-6 xl:grid xl:grid-cols-[minmax(0,1.15fr)_minmax(25rem,0.85fr)]">
-              <ChatPanel
-                draft={draft}
-                loadingAction={loadingAction}
-                chatInput={chatInput}
-                setChatInput={setChatInput}
-                onSend={sendMessage}
-              />
-              <div className="grid h-full gap-6 xl:grid-rows-[minmax(0,0.92fr)_minmax(0,1.08fr)]">
-                <BriefPanel draft={draft} onDraftChange={persist} />
-                <DocumentsPanel
-                  draft={draft}
-                  loadingAction={loadingAction}
-                  onDraftChange={persist}
-                  onMarkStageDone={markCurrentStageDone}
-                  onRequestMoreChanges={moveBackToDiscussion}
-                  onGenerateCvPreview={() =>
-                    runTextGenerator("cv-preview", "/api/ai/generate-cv-preview", "cvPreviewText")
-                  }
-                  onGenerateCvLatex={() => runLatexGenerator("cv-latex", "/api/ai/generate-cv-latex", "cv")}
-                  onGenerateCoverPreview={() =>
-                    runTextGenerator(
-                      "cover-preview",
-                      "/api/ai/generate-cover-letter-preview",
-                      "coverLetterPreviewText",
-                    )
-                  }
-                  onGenerateCoverLatex={() =>
-                    runLatexGenerator(
-                      "cover-latex",
-                      "/api/ai/generate-cover-letter-latex",
-                      "coverLetter",
-                    )
-                  }
-                  onGenerateEmail={() =>
-                    runTextGenerator("email", "/api/ai/generate-email", "emailText")
-                  }
-                  onPreviewOpen={setPreviewKind}
-                />
+                {draft.workflowStage === "cv_discussion" &&
+                draft.pendingTransition?.type === "complete_cv_discussion" ? (
+                  <ThreadCard
+                    badge="CV ready"
+                    title="The CV strategy is agreed"
+                    description={draft.pendingTransition.reason}
+                  >
+                    <div className="flex flex-wrap gap-3">
+                      <Button
+                        onClick={() =>
+                          void runTextGenerator(
+                            "cv-preview",
+                            "/api/ai/generate-cv-preview",
+                            "cvPreviewText",
+                          )
+                        }
+                        disabled={loadingAction === "cv-preview"}
+                      >
+                        {loadingAction === "cv-preview" ? (
+                          <LoaderCircle className="animate-spin" />
+                        ) : (
+                          <FileText />
+                        )}
+                        Make now
+                      </Button>
+                    </div>
+                  </ThreadCard>
+                ) : null}
+
+                {draft.workflowStage === "cv_preview_review" && draft.artifacts.cvPreviewText ? (
+                  <ThreadCard
+                    badge="CV preview"
+                    title="Review the tailored CV text"
+                    description="You can edit the preview directly here or keep chatting for more changes before generating the PDF."
+                  >
+                    <div className="space-y-4">
+                      {draft.pendingTransition?.type === "complete_cv_preview_review" ? (
+                        <div className="rounded-[22px] border border-emerald-400/20 bg-emerald-400/10 px-4 py-3 text-sm text-emerald-100">
+                          The assistant thinks this preview is ready for PDF.
+                        </div>
+                      ) : null}
+                      <Textarea
+                        className="min-h-[22rem] border-white/10 bg-black/20 text-white"
+                        value={previewEditors.cv}
+                        onChange={(event) =>
+                          setPreviewEditors((current) => ({
+                            ...current,
+                            cv: event.target.value,
+                          }))
+                        }
+                      />
+                      <div className="flex flex-wrap gap-3">
+                        <Button
+                          variant="secondary"
+                          onClick={() => void savePreviewDraft("cv", previewEditors.cv)}
+                        >
+                          Save edits
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          onClick={() =>
+                            setPreviewEditors((current) => ({
+                              ...current,
+                              cv: draft.artifacts.cvPreviewText,
+                            }))
+                          }
+                        >
+                          Reset to generated
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          onClick={() =>
+                            void runTextGenerator(
+                              "cv-preview",
+                              "/api/ai/generate-cv-preview",
+                              "cvPreviewText",
+                            )
+                          }
+                          disabled={loadingAction === "cv-preview"}
+                        >
+                          {loadingAction === "cv-preview" ? (
+                            <LoaderCircle className="animate-spin" />
+                          ) : (
+                            <RefreshCcw />
+                          )}
+                          Regenerate
+                        </Button>
+                        <Button
+                          onClick={() =>
+                            void runLatexGenerator(
+                              "cv-latex",
+                              "/api/ai/generate-cv-latex",
+                              "cv",
+                            )
+                          }
+                          disabled={loadingAction === "cv-latex"}
+                        >
+                          {loadingAction === "cv-latex" ? (
+                            <LoaderCircle className="animate-spin" />
+                          ) : (
+                            <Sparkles />
+                          )}
+                          Generate PDF
+                        </Button>
+                      </div>
+                    </div>
+                  </ThreadCard>
+                ) : null}
+
+                {draft.workflowStage === "cv_pdf_review" ? (
+                  <ThreadCard
+                    badge="CV PDF"
+                    title="Review the generated CV"
+                    description="Open the PDF, download it from here, or send the workflow back into CV discussion."
+                  >
+                    <div className="space-y-4">
+                      {cvPreview.compileError ? (
+                        <div className="rounded-[22px] border border-rose-400/20 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">
+                          PDF compilation failed. The LaTeX was kept, but the compiler returned an error:
+                          <div className="mt-2 whitespace-pre-wrap text-rose-100/85">
+                            {cvPreview.compileError}
+                          </div>
+                        </div>
+                      ) : null}
+                      {draft.pendingTransition?.type === "complete_cv_pdf_review" ? (
+                        <div className="rounded-[22px] border border-emerald-400/20 bg-emerald-400/10 px-4 py-3 text-sm text-emerald-100">
+                          The assistant thinks the CV stage is ready to finish.
+                        </div>
+                      ) : null}
+                      <div className="flex flex-wrap gap-3">
+                        {draft.artifacts.cvPdfBase64 ? (
+                          <>
+                            <Button variant="secondary" onClick={() => setPreviewKind("cv")}>
+                              <Eye />
+                              Open preview
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              onClick={() =>
+                                downloadPdf(
+                                  draft.artifacts.cvPdfBase64,
+                                  `${draft.companyName}-cv.pdf`,
+                                )
+                              }
+                            >
+                              <Download />
+                              Download
+                            </Button>
+                          </>
+                        ) : null}
+                        <Button variant="ghost" onClick={() => void moveBackToDiscussion("cv")}>
+                          Needs changes
+                        </Button>
+                        <Button onClick={() => void markCurrentStageDone()}>
+                          <CheckCheck />
+                          Done
+                        </Button>
+                      </div>
+                    </div>
+                  </ThreadCard>
+                ) : null}
+
+                {draft.workflowStage === "cover_letter_discussion" &&
+                draft.pendingTransition?.type === "complete_cover_letter_discussion" ? (
+                  <ThreadCard
+                    badge="Cover letter ready"
+                    title="The cover letter strategy is agreed"
+                    description={draft.pendingTransition.reason}
+                  >
+                    <div className="flex flex-wrap gap-3">
+                      <Button
+                        onClick={() =>
+                          void runTextGenerator(
+                            "cover-preview",
+                            "/api/ai/generate-cover-letter-preview",
+                            "coverLetterPreviewText",
+                          )
+                        }
+                        disabled={loadingAction === "cover-preview"}
+                      >
+                        {loadingAction === "cover-preview" ? (
+                          <LoaderCircle className="animate-spin" />
+                        ) : (
+                          <FileText />
+                        )}
+                        Make now
+                      </Button>
+                    </div>
+                  </ThreadCard>
+                ) : null}
+                
+                {draft.workflowStage === "cover_letter_preview_review" &&
+                draft.artifacts.coverLetterPreviewText ? (
+                  <ThreadCard
+                    badge="Cover letter preview"
+                    title="Review the tailored cover letter text"
+                    description="Edit directly here or keep chatting before you generate the PDF."
+                  >
+                    <div className="space-y-4">
+                      {draft.pendingTransition?.type === "complete_cover_letter_preview_review" ? (
+                        <div className="rounded-[22px] border border-emerald-400/20 bg-emerald-400/10 px-4 py-3 text-sm text-emerald-100">
+                          The assistant thinks this cover letter preview is ready for PDF.
+                        </div>
+                      ) : null}
+                      <Textarea
+                        className="min-h-[18rem] border-white/10 bg-black/20 text-white"
+                        value={previewEditors.coverLetter}
+                        onChange={(event) =>
+                          setPreviewEditors((current) => ({
+                            ...current,
+                            coverLetter: event.target.value,
+                          }))
+                        }
+                      />
+                      <div className="flex flex-wrap gap-3">
+                        <Button
+                          variant="secondary"
+                          onClick={() =>
+                            void savePreviewDraft("coverLetter", previewEditors.coverLetter)
+                          }
+                        >
+                          Save edits
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          onClick={() =>
+                            setPreviewEditors((current) => ({
+                              ...current,
+                              coverLetter: draft.artifacts.coverLetterPreviewText,
+                            }))
+                          }
+                        >
+                          Reset to generated
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          onClick={() =>
+                            void runTextGenerator(
+                              "cover-preview",
+                              "/api/ai/generate-cover-letter-preview",
+                              "coverLetterPreviewText",
+                            )
+                          }
+                          disabled={loadingAction === "cover-preview"}
+                        >
+                          {loadingAction === "cover-preview" ? (
+                            <LoaderCircle className="animate-spin" />
+                          ) : (
+                            <RefreshCcw />
+                          )}
+                          Regenerate
+                        </Button>
+                        <Button
+                          onClick={() =>
+                            void runLatexGenerator(
+                              "cover-latex",
+                              "/api/ai/generate-cover-letter-latex",
+                              "coverLetter",
+                            )
+                          }
+                          disabled={loadingAction === "cover-latex"}
+                        >
+                          {loadingAction === "cover-latex" ? (
+                            <LoaderCircle className="animate-spin" />
+                          ) : (
+                            <Sparkles />
+                          )}
+                          Generate PDF
+                        </Button>
+                      </div>
+                    </div>
+                  </ThreadCard>
+                ) : null}
+
+                {draft.workflowStage === "cover_letter_pdf_review" ? (
+                  <ThreadCard
+                    badge="Cover letter PDF"
+                    title="Review the generated cover letter"
+                    description="Open the PDF, download it here, or send the workflow back for revisions."
+                  >
+                    <div className="space-y-4">
+                      {coverLetterPreview.compileError ? (
+                        <div className="rounded-[22px] border border-rose-400/20 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">
+                          PDF compilation failed. The LaTeX was kept, but the compiler returned an error:
+                          <div className="mt-2 whitespace-pre-wrap text-rose-100/85">
+                            {coverLetterPreview.compileError}
+                          </div>
+                        </div>
+                      ) : null}
+                      {draft.pendingTransition?.type === "complete_cover_letter_pdf_review" ? (
+                        <div className="rounded-[22px] border border-emerald-400/20 bg-emerald-400/10 px-4 py-3 text-sm text-emerald-100">
+                          The assistant thinks the cover letter stage is ready to finish.
+                        </div>
+                      ) : null}
+                      <div className="flex flex-wrap gap-3">
+                        {draft.artifacts.coverLetterPdfBase64 ? (
+                          <>
+                            <Button
+                              variant="secondary"
+                              onClick={() => setPreviewKind("coverLetter")}
+                            >
+                              <Eye />
+                              Open preview
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              onClick={() =>
+                                downloadPdf(
+                                  draft.artifacts.coverLetterPdfBase64,
+                                  `${draft.companyName}-cover-letter.pdf`,
+                                )
+                              }
+                            >
+                              <Download />
+                              Download
+                            </Button>
+                          </>
+                        ) : null}
+                        <Button
+                          variant="ghost"
+                          onClick={() => void moveBackToDiscussion("coverLetter")}
+                        >
+                          Needs changes
+                        </Button>
+                        <Button onClick={() => void markCurrentStageDone()}>
+                          <CheckCheck />
+                          Done
+                        </Button>
+                      </div>
+                    </div>
+                  </ThreadCard>
+                ) : null}
+
+                {draft.workflowStage === "email_discussion" &&
+                !draft.artifacts.emailText &&
+                draft.pendingTransition?.type === "complete_email_stage" ? (
+                  <ThreadCard
+                    badge="Email ready"
+                    title="The email direction is agreed"
+                    description={draft.pendingTransition.reason}
+                  >
+                    <div className="flex flex-wrap gap-3">
+                      <Button
+                        onClick={() =>
+                          void runTextGenerator("email", "/api/ai/generate-email", "emailText")
+                        }
+                        disabled={loadingAction === "email"}
+                      >
+                        {loadingAction === "email" ? (
+                          <LoaderCircle className="animate-spin" />
+                        ) : (
+                          <Mail />
+                        )}
+                        Make email
+                      </Button>
+                    </div>
+                  </ThreadCard>
+                ) : null}
+
+                {draft.workflowStage === "email_discussion" && draft.artifacts.emailText ? (
+                  <ThreadCard
+                    badge="Email"
+                    title="Review the application email"
+                    description="This stays plain text. Copy it, ask for changes in chat, or regenerate it from the current brief."
+                  >
+                    <div className="space-y-4">
+                      <div className="rounded-[24px] border border-white/10 bg-black/20 p-4 whitespace-pre-wrap text-sm leading-6 text-white/82">
+                        {draft.artifacts.emailText}
+                      </div>
+                      <div className="flex flex-wrap gap-3">
+                        <Button variant="secondary" onClick={() => void copyEmail()}>
+                          <Copy />
+                          Copy
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          onClick={() =>
+                            void runTextGenerator("email", "/api/ai/generate-email", "emailText")
+                          }
+                          disabled={loadingAction === "email"}
+                        >
+                          {loadingAction === "email" ? (
+                            <LoaderCircle className="animate-spin" />
+                          ) : (
+                            <RefreshCcw />
+                          )}
+                          Regenerate
+                        </Button>
+                        <Button onClick={() => void markCurrentStageDone()}>
+                          <CheckCheck />
+                          Done
+                        </Button>
+                      </div>
+                    </div>
+                  </ThreadCard>
+                ) : null}
+
+                {draft.workflowStage === "complete" ? (
+                  <ThreadCard
+                    badge="Complete"
+                    title="All selected outputs are ready"
+                    description="You can keep chatting for revisions, reopen the previews, or download the finished PDFs from this thread."
+                    className="bg-[linear-gradient(180deg,rgba(16,185,129,0.12),rgba(255,255,255,0.035))]"
+                  >
+                    <div className="flex flex-wrap gap-3">
+                      {draft.artifacts.cvPdfBase64 ? (
+                        <>
+                          <Button variant="secondary" onClick={() => setPreviewKind("cv")}>
+                            <Eye />
+                            Open CV
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            onClick={() =>
+                              downloadPdf(
+                                draft.artifacts.cvPdfBase64,
+                                `${draft.companyName}-cv.pdf`,
+                              )
+                            }
+                          >
+                            <Download />
+                            Download CV
+                          </Button>
+                        </>
+                      ) : null}
+                      {draft.artifacts.coverLetterPdfBase64 ? (
+                        <>
+                          <Button
+                            variant="secondary"
+                            onClick={() => setPreviewKind("coverLetter")}
+                          >
+                            <Eye />
+                            Open cover letter
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            onClick={() =>
+                              downloadPdf(
+                                draft.artifacts.coverLetterPdfBase64,
+                                `${draft.companyName}-cover-letter.pdf`,
+                              )
+                            }
+                          >
+                            <Download />
+                            Download cover letter
+                          </Button>
+                        </>
+                      ) : null}
+                      {draft.artifacts.emailText ? (
+                        <Button variant="secondary" onClick={() => void copyEmail()}>
+                          <Copy />
+                          Copy email
+                        </Button>
+                      ) : null}
+                    </div>
+                  </ThreadCard>
+                ) : null}
               </div>
             </div>
 
-            <div className="xl:hidden">
-              <Tabs value={activeTab} onValueChange={setActiveTab}>
-                <TabsList className="mb-4 w-full justify-between">
-                  <TabsTrigger value="chat">Chat</TabsTrigger>
-                  <TabsTrigger value="brief">Brief</TabsTrigger>
-                  <TabsTrigger value="docs">Docs</TabsTrigger>
-                </TabsList>
-                <TabsContent value="chat" className="mt-0">
-                  <ChatPanel
-                    draft={draft}
-                    loadingAction={loadingAction}
-                    chatInput={chatInput}
-                    setChatInput={setChatInput}
-                    onSend={sendMessage}
+            <div className="border-t border-white/8 bg-[#090c12]/96 px-4 py-4 backdrop-blur sm:px-6">
+              <div className="mx-auto flex w-full max-w-4xl flex-col gap-3">
+                <div className="rounded-[30px] border border-white/10 bg-white/[0.04] p-3">
+                  <Textarea
+                    className="min-h-[8rem] border-none bg-transparent px-2 py-2 text-white shadow-none focus-visible:ring-0"
+                    placeholder="Keep the conversation going. Ask for stronger positioning, fewer changes, or tell the assistant when you are ready."
+                    value={chatInput}
+                    onChange={(event) => setChatInput(event.target.value)}
                   />
-                </TabsContent>
-                <TabsContent value="brief" className="mt-0">
-                  <BriefPanel draft={draft} onDraftChange={persist} />
-                </TabsContent>
-                <TabsContent value="docs" className="mt-0">
-                  <DocumentsPanel
-                  draft={draft}
-                  loadingAction={loadingAction}
-                  onDraftChange={persist}
-                  onMarkStageDone={markCurrentStageDone}
-                  onRequestMoreChanges={moveBackToDiscussion}
-                  onGenerateCvPreview={() =>
-                    runTextGenerator("cv-preview", "/api/ai/generate-cv-preview", "cvPreviewText")
-                  }
-                    onGenerateCvLatex={() => runLatexGenerator("cv-latex", "/api/ai/generate-cv-latex", "cv")}
-                    onGenerateCoverPreview={() =>
-                      runTextGenerator(
-                        "cover-preview",
-                        "/api/ai/generate-cover-letter-preview",
-                        "coverLetterPreviewText",
-                      )
-                    }
-                    onGenerateCoverLatex={() =>
-                      runLatexGenerator(
-                        "cover-latex",
-                        "/api/ai/generate-cover-letter-latex",
-                        "coverLetter",
-                      )
-                    }
-                    onGenerateEmail={() =>
-                      runTextGenerator("email", "/api/ai/generate-email", "emailText")
-                    }
-                    onPreviewOpen={setPreviewKind}
-                  />
-                </TabsContent>
-              </Tabs>
+                  <div className="mt-2 flex items-center justify-between gap-3">
+                    <div className="text-xs text-white/45">
+                      Natural chat stays open through every stage. Buttons only control generation.
+                    </div>
+                    <Button
+                      onClick={() => void sendMessage(chatInput)}
+                      disabled={!chatInput.trim() || isChatLoading}
+                    >
+                      {isChatLoading ? (
+                        <LoaderCircle className="animate-spin" />
+                      ) : (
+                        <SendHorizontal />
+                      )}
+                      Send
+                    </Button>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
       </div>
 
-      {previewKind && (previewKind === "cv" ? pdfUrls.cv : pdfUrls.coverLetter) ? (
+      {previewKind && activePdfUrl ? (
         <DocumentPreview
           open={Boolean(previewKind)}
           onOpenChange={(open) => {
             if (!open) setPreviewKind(null);
           }}
           title={previewKind === "cv" ? "CV preview" : "Cover letter preview"}
-          pdfUrl={previewKind === "cv" ? pdfUrls.cv : pdfUrls.coverLetter}
+          pdfUrl={activePdfUrl}
           onDownload={() =>
             downloadPdf(
-              previewKind === "cv" ? draft.artifacts.cvPdfBase64 : draft.artifacts.coverLetterPdfBase64,
+              previewKind === "cv"
+                ? draft.artifacts.cvPdfBase64
+                : draft.artifacts.coverLetterPdfBase64,
               `${draft.companyName}-${previewKind}.pdf`,
             )
           }

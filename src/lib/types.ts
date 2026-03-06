@@ -134,10 +134,12 @@ export interface ApprovedBrief {
 
 export interface ApplicationArtifacts {
   cvPreviewText: string;
+  cvPreviewDraftText: string;
   cvLatex: string;
   cvPdfBase64: string;
   cvCompileError: string;
   coverLetterPreviewText: string;
+  coverLetterPreviewDraftText: string;
   coverLetterLatex: string;
   coverLetterPdfBase64: string;
   coverLetterCompileError: string;

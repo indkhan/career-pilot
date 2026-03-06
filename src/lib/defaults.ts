@@ -79,10 +79,12 @@ export const defaultBrief: ApprovedBrief = {
 
 export const defaultArtifacts: ApplicationArtifacts = {
   cvPreviewText: "",
+  cvPreviewDraftText: "",
   cvLatex: "",
   cvPdfBase64: "",
   cvCompileError: "",
   coverLetterPreviewText: "",
+  coverLetterPreviewDraftText: "",
   coverLetterLatex: "",
   coverLetterPdfBase64: "",
   coverLetterCompileError: "",

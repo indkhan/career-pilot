@@ -9,7 +9,7 @@
   - application drafts, chat history, approved briefs, and generated artifacts
 - Profile setup and editing at `/profile`.
 - Dashboard and draft creation at `/`.
-- Per-application chat + brief + document generation workspace at `/applications/[id]`.
+- Per-application chat-first generation workspace at `/applications/[id]` with one conversation thread, inline action cards, and in-thread artifact review.
 - Gemini-backed API routes for:
   - key validation
   - CV profile parsing
@@ -30,6 +30,7 @@
   - lock the brief
   - generate plain text
   - only then generate LaTeX and PDF
+- The application workspace was redesigned into a single chat-first thread because the earlier split layout made the real workflow feel fragmented. The current UI keeps discussion, approvals, previews, and downloads in one place so the sequence feels more like ChatGPT and less like a dashboard with separate panels.
 - The chat layer was upgraded to a stage-aware prompt contract because broad conversational prompts were not reliable enough at deciding when discussion was done and when the UI should expose the next action.
 - Structured workflow transitions are model-driven through tool calls so the frontend no longer has to guess from vague natural-language phrases like “looks good” or “ready now”.
 - The Gemini API key is accepted from Google AI Studio and sent per request to server routes instead of being stored server-side.
@@ -54,14 +55,14 @@
 - `src/components/profile/profile-editor.tsx`
   - handles onboarding, CV parsing, extra docs, prompt templates, and export/import.
 - `src/components/application/application-workspace.tsx`
-  - coordinates chat replies, pending stage transitions, preview generation, LaTeX generation, compile/repair, and ordered stage progression.
+  - coordinates chat replies, pending stage transitions, inline preview editing, LaTeX generation, compile/repair, ordered stage progression, and chat-thread rendering.
 
 ## Tradeoffs
 - `latexonline.cc` keeps v1 free, but it is still a third-party dependency and receives final LaTeX content during compilation.
-- The approved brief is still a manual editor rather than a fully auto-synced agent memory.
+- The approved brief remains internal persisted state rather than a separate always-visible editor in the application page.
 - The theme toggle is implemented through `next-themes`; the persisted `settings.theme` model exists for future deeper synchronization but is not yet the primary source of truth.
 - Extra document parsing is implemented client-side. It is lightweight and private, but extraction quality depends on the uploaded file format.
-- The current application page still uses the earlier split UI. The prompt/workflow contract is now stronger, but the full ChatGPT-style single-thread redesign remains a separate UI task.
+- Preview edits are stored separately from the generated preview text so users can tweak drafts safely before committing them to PDF generation.
 
 ## Verification
 - `npm run typecheck`
