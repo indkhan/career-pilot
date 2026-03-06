@@ -1,4 +1,5 @@
 export type ThemeMode = "system" | "light" | "dark";
+export type LlmProvider = "google" | "groq";
 
 export interface PersonalInfo {
   fullName: string;
@@ -88,7 +89,9 @@ export interface WorkflowTransition {
 
 export interface Settings {
   id: "settings";
-  geminiApiKey: string;
+  provider: LlmProvider;
+  googleApiKey: string;
+  groqApiKey: string;
   theme: ThemeMode;
   defaultModel: string;
   promptTemplates: PromptTemplates;
@@ -138,11 +141,15 @@ export interface ApplicationArtifacts {
   cvLatex: string;
   cvPdfBase64: string;
   cvCompileError: string;
+  cvRepairLatex: string;
+  cvGenerationElapsedMs: number;
   coverLetterPreviewText: string;
   coverLetterPreviewDraftText: string;
   coverLetterLatex: string;
   coverLetterPdfBase64: string;
   coverLetterCompileError: string;
+  coverLetterRepairLatex: string;
+  coverLetterGenerationElapsedMs: number;
   emailText: string;
 }
 

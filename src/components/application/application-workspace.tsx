@@ -440,6 +440,8 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
               cvLatex: "",
               cvPdfBase64: "",
               cvCompileError: "",
+              cvRepairLatex: "",
+              cvGenerationElapsedMs: 0,
             }
           : artifactKey === "coverLetterPreviewText"
             ? {
@@ -449,6 +451,8 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
                 coverLetterLatex: "",
                 coverLetterPdfBase64: "",
                 coverLetterCompileError: "",
+                coverLetterRepairLatex: "",
+                coverLetterGenerationElapsedMs: 0,
               }
             : {
                 ...draft.artifacts,
@@ -477,7 +481,7 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
   async function compileWithRepair(kind: PreviewKind, latex: string) {
     try {
       const compiled = await compileLatex(latex);
-      return { latex, base64: compiled.base64, error: "" };
+      return { latex: compiled.sanitizedLatex || latex, base64: compiled.base64, error: "", repairLatex: "", elapsedMs: 0 };
     } catch (error) {
       const rawError = error instanceof Error ? error.message : "Compilation failed.";
       try {
@@ -486,12 +490,21 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
           model: settings.defaultModel,
           latex,
           error: rawError,
+          baseCvLatex: kind === "cv" ? profile.baseCvLatex : "",
           templates: settings.promptTemplates,
         });
         const compiled = await compileLatex(repaired.latex);
-        return { latex: repaired.latex, base64: compiled.base64, error: "" };
-      } catch {
-        return { latex, base64: "", error: rawError };
+        return {
+          latex: compiled.sanitizedLatex || repaired.latex,
+          base64: compiled.base64,
+          error: "",
+          repairLatex: repaired.latex,
+          elapsedMs: repaired.elapsedMs ?? 0,
+        };
+      } catch (repairError) {
+        const repairMessage =
+          repairError instanceof Error ? repairError.message : "LaTeX repair failed.";
+        return { latex, base64: "", error: `${rawError}\n\n${repairMessage}`, repairLatex: "", elapsedMs: 0 };
       }
     }
   }
@@ -538,7 +551,17 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
         draft: generationDraft,
         templates: settings.promptTemplates,
       });
-      const compiled = await compileWithRepair(kind, result.latex);
+
+      const compiled =
+        kind === "cv"
+          ? {
+              latex: result.latex,
+              base64: result.pdfBase64 ?? "",
+              error: result.compileError ?? "",
+              repairLatex: result.repairLatex ?? "",
+              elapsedMs: result.elapsedMs ?? 0,
+            }
+          : await compileWithRepair(kind, result.latex);
 
       await persist({
         ...generationDraft,
@@ -551,12 +574,16 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
                 cvLatex: compiled.latex,
                 cvPdfBase64: compiled.base64,
                 cvCompileError: compiled.error,
+                cvRepairLatex: compiled.repairLatex ?? "",
+                cvGenerationElapsedMs: compiled.elapsedMs ?? 0,
               }
             : {
                 ...generationDraft.artifacts,
                 coverLetterLatex: compiled.latex,
                 coverLetterPdfBase64: compiled.base64,
                 coverLetterCompileError: compiled.error,
+                coverLetterRepairLatex: compiled.repairLatex ?? "",
+                coverLetterGenerationElapsedMs: compiled.elapsedMs ?? 0,
               },
       });
 

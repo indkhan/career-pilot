@@ -10,6 +10,14 @@ function stringifyArray(values: string[]) {
   return values.length > 0 ? values.map((value) => `- ${value}`).join("\n") : "- None";
 }
 
+function compactText(text: string, maxLength = 600) {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (!normalized) return "";
+  return normalized.length <= maxLength
+    ? normalized
+    : `${normalized.slice(0, maxLength).trimEnd()}...`;
+}
+
 function getStageSpecificPrompt(templates: PromptTemplates, stage: WorkflowStage) {
   switch (stage) {
     case "cv_discussion":
@@ -114,6 +122,21 @@ export function buildProfileContext(profile: Profile) {
   ].join("\n");
 }
 
+export function buildCompactExtraDocSummary(profile: Profile) {
+  const parts: string[] = [];
+
+  if (profile.extraNotes.trim()) {
+    parts.push(`Notes: ${compactText(profile.extraNotes, 900)}`);
+  }
+
+  for (const file of profile.extraFiles.slice(0, 6)) {
+    if (!file.text.trim()) continue;
+    parts.push(`${file.name}: ${compactText(file.text, 500)}`);
+  }
+
+  return parts.length > 0 ? parts.join("\n\n") : "No extra supporting context provided.";
+}
+
 export function buildChatSystemPrompt(
   templates: PromptTemplates,
   profile: Profile,
@@ -199,16 +222,21 @@ export function buildCvLatexPrompt(
     template,
     "",
     "Rules:",
-    "- Preserve the base CV structure and formatting style unless a change is necessary.",
-    "- Apply only the approved preview content.",
-    "- Do not add new sections unless required by the preview content.",
+    "- Edit the provided base CV LaTeX in place.",
+    "- Preserve the document class, packages, macros, command structure, section order, and overall formatting style.",
+    "- Make the minimum content changes needed for this job.",
+    "- Use the approved brief to decide what to emphasize, de-emphasize, or remove.",
+    "- Do not add new sections unless strictly necessary.",
     "- Return valid LaTeX only.",
+    "",
+    "JOB DESCRIPTION",
+    draft.jobDescription,
     "",
     "APPROVED BRIEF",
     JSON.stringify(draft.approvedBrief, null, 2),
     "",
-    "APPROVED CV PREVIEW",
-    draft.artifacts.cvPreviewText,
+    "COMPACT EXTRA DOC SUMMARY",
+    buildCompactExtraDocSummary(profile),
     "",
     "BASE CV LATEX",
     profile.baseCvLatex,
@@ -287,14 +315,24 @@ export function buildLatexRepairPrompt(
   template: PromptTemplates["latexRepair"],
   latex: string,
   error: string,
+  baseCvLatex: string,
 ) {
   return [
     template,
+    "",
+    "Rules:",
+    "- Fix only compilation issues.",
+    "- Preserve the original CV structure and style as closely as possible.",
+    "- Do not rewrite sections unless a change is required to compile.",
+    "- Return valid LaTeX only.",
     "",
     "COMPILER ERROR",
     error,
     "",
     "BROKEN LATEX",
     latex,
+    "",
+    "ORIGINAL BASE CV LATEX",
+    baseCvLatex,
   ].join("\n");
 }

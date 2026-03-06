@@ -23,7 +23,7 @@ const promptTemplates: PromptTemplates = {
   cvPreview:
     "Write the exact human-review CV content in plain text before LaTeX generation. Reflect only approved changes. Keep the wording sharp, evidence-based, ATS-aware, and achievement-driven. Use clear sectioning and bullet phrasing. Do not invent employers, projects, dates, or metrics.",
   cvLatex:
-    "Adapt the user's base CV LaTeX into a job-specific variant. Preserve the existing overall structure, visual style, and macros unless a change is required to reflect the approved preview content. Apply only approved content changes. Return valid LaTeX only.",
+    "Edit the user's base CV LaTeX into a job-specific variant. Preserve the existing document class, packages, macros, command structure, section order, and formatting style. Make the minimum content changes needed for the approved strategy and return valid LaTeX only.",
   coverLetterPreview:
     "Create the exact human-review cover letter content in plain text. Keep it specific to the company and role, aligned with the approved strategy, and grounded in the user's real background only.",
   coverLetterLatex:
@@ -31,14 +31,16 @@ const promptTemplates: PromptTemplates = {
   emailDraft:
     "Draft a concise application email with a subject line, greeting, brief value proposition, and polite close. Use only approved content and real profile facts.",
   latexRepair:
-    "You are fixing invalid LaTeX. Make the smallest possible correction needed to compile while preserving approved content and formatting intent.",
+    "You are fixing invalid LaTeX. Make the smallest possible correction needed to compile while preserving the original content and formatting style. Do not rewrite the document unless a minimal patch is impossible.",
 };
 
 export const defaultSettings: Settings = {
   id: "settings",
-  geminiApiKey: "",
+  provider: "groq",
+  googleApiKey: "",
+  groqApiKey: "",
   theme: "system",
-  defaultModel: "gemini-3-flash",
+  defaultModel: "moonshotai/kimi-k2-instruct-0905",
   promptTemplates,
 };
 
@@ -83,11 +85,15 @@ export const defaultArtifacts: ApplicationArtifacts = {
   cvLatex: "",
   cvPdfBase64: "",
   cvCompileError: "",
+  cvRepairLatex: "",
+  cvGenerationElapsedMs: 0,
   coverLetterPreviewText: "",
   coverLetterPreviewDraftText: "",
   coverLetterLatex: "",
   coverLetterPdfBase64: "",
   coverLetterCompileError: "",
+  coverLetterRepairLatex: "",
+  coverLetterGenerationElapsedMs: 0,
   emailText: "",
 };
 

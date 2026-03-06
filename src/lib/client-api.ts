@@ -12,6 +12,17 @@ interface BasePayload {
   model: string;
 }
 
+export interface LatexGenerationResult {
+  latex: string;
+  pdfBase64?: string;
+  compileError?: string;
+  compileLog?: string;
+  failedStage?: string | null;
+  repairAttempted?: boolean;
+  repairLatex?: string;
+  elapsedMs?: number;
+}
+
 async function postJson<TResponse>(
   url: string,
   body: unknown,
@@ -27,7 +38,10 @@ async function postJson<TResponse>(
   const data = await response.json();
 
   if (!response.ok) {
-    throw new Error(data.error || "Request failed.");
+    const details = [data.error, data.failedStage, data.compileLog]
+      .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+      .join("\n\n");
+    throw new Error(details || "Request failed.");
   }
 
   return data as TResponse;
@@ -70,21 +84,22 @@ export async function generateLatexArtifact(
     templates: PromptTemplates;
   },
 ) {
-  return postJson<{ latex: string }>(url, payload);
+  return postJson<LatexGenerationResult>(url, payload);
 }
 
 export async function compileLatex(latex: string) {
-  return postJson<{ base64: string }>("/api/latex/compile", { latex });
+  return postJson<{ base64: string; sanitizedLatex?: string }>("/api/latex/compile", { latex });
 }
 
 export async function repairLatex(
   payload: BasePayload & {
     latex: string;
     error: string;
+    baseCvLatex: string;
     templates: PromptTemplates;
   },
 ) {
-  return postJson<{ latex: string }>("/api/ai/repair-latex", payload);
+  return postJson<{ latex: string; elapsedMs?: number }>("/api/ai/repair-latex", payload);
 }
 
 export async function sendApplicationChat(payload: {
