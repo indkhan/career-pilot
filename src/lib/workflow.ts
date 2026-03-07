@@ -1,9 +1,11 @@
 import { defaultArtifacts, defaultBrief, defaultSettings } from "@/lib/defaults";
+import { normalizeCvSectionExtractionState } from "@/lib/cv-sections";
 import type {
   ApplicationArtifacts,
   ApplicationDraft,
   ApplicationToggles,
   LlmProvider,
+  Profile,
   Settings,
   WorkflowStage,
   WorkflowTransition,
@@ -89,6 +91,13 @@ export function normalizeSettings(settings: Settings): Settings {
       ...defaultSettings.promptTemplates,
       ...settings.promptTemplates,
     },
+  };
+}
+
+export function normalizeProfile(profile: Profile): Profile {
+  return {
+    ...profile,
+    cvSectionExtraction: normalizeCvSectionExtractionState(profile.cvSectionExtraction),
   };
 }
 

@@ -6,6 +6,7 @@ import type {
   PromptTemplates,
   Settings,
 } from "@/lib/types";
+import { createEmptyCvSectionExtractionState } from "@/lib/cv-sections";
 
 const promptTemplates: PromptTemplates = {
   profileParsing:
@@ -24,6 +25,12 @@ const promptTemplates: PromptTemplates = {
     "Write the exact human-review CV content in plain text before LaTeX generation. Reflect only approved changes. Keep the wording sharp, evidence-based, ATS-aware, and achievement-driven. Use clear sectioning and bullet phrasing. Do not invent employers, projects, dates, or metrics.",
   cvLatex:
     "Edit the user's base CV LaTeX into a job-specific variant. Preserve the existing document class, packages, macros, command structure, section order, and formatting style. Make the minimum content changes needed for the approved strategy and return valid LaTeX only.",
+  cvSectionPlanner:
+    "Build a concise shared CV tailoring brief from the job description, approved brief, and candidate profile. Focus on target keywords, what to emphasize, what to downplay, and hard constraints. Return only grounded guidance.",
+  cvSectionWorker:
+    "You are rewriting one exact LaTeX CV section for a specific role. Edit only the provided section. Preserve its local LaTeX structure and style. Do not invent facts. Optimize for relevance, clarity, and ATS keywords grounded in the user's real profile.",
+  cvSectionReviewer:
+    "You are reviewing five rewritten CV sections before final assembly. Check consistency, duplication, keyword coverage, and whether each section stayed within its original scope. Request rework only when a concrete issue exists.",
   coverLetterPreview:
     "Create the exact human-review cover letter content in plain text. Keep it specific to the company and role, aligned with the approved strategy, and grounded in the user's real background only.",
   coverLetterLatex:
@@ -64,6 +71,7 @@ export const defaultProfile: Profile = {
   projects: [],
   baseCvLatex: "",
   cvPlainText: "",
+  cvSectionExtraction: createEmptyCvSectionExtractionState(),
   extraFiles: [],
   extraNotes: "",
   coverLetterPreferences: "",
@@ -87,6 +95,7 @@ export const defaultArtifacts: ApplicationArtifacts = {
   cvCompileError: "",
   cvRepairLatex: "",
   cvGenerationElapsedMs: 0,
+  cvSectionRun: null,
   coverLetterPreviewText: "",
   coverLetterPreviewDraftText: "",
   coverLetterLatex: "",

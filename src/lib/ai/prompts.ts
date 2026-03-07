@@ -1,5 +1,8 @@
 import type {
   ApplicationDraft,
+  CanonicalCvSection,
+  CvSectionDraft,
+  CvSectionKey,
   Profile,
   PromptTemplates,
   WorkflowStage,
@@ -27,7 +30,7 @@ function getStageSpecificPrompt(templates: PromptTemplates, stage: WorkflowStage
     case "email_discussion":
       return templates.chatStageEmailDiscussion;
     case "cv_preview_review":
-      return "Current stage: CV preview review. Discuss only the draft CV text already shown to the user. Do not generate LaTeX in chat. If the user clearly approves moving forward, call complete_cv_preview_review with a short reason.";
+      return "Current stage: CV section review. Discuss only the generated CV section drafts already shown to the user. Do not generate LaTeX in chat. If the user clearly approves moving forward, call complete_cv_preview_review with a short reason.";
     case "cv_pdf_review":
       return "Current stage: CV PDF review. Discuss whether the generated CV PDF is acceptable or needs changes. If the user clearly approves this stage as done, call complete_cv_pdf_review with a short reason.";
     case "cover_letter_preview_review":
@@ -181,6 +184,7 @@ export function buildChatSystemPrompt(
     "",
     "CURRENT ARTIFACTS",
     `CV Preview Present: ${draft.artifacts.cvPreviewText ? "yes" : "no"}`,
+    `CV Section Drafts Present: ${draft.artifacts.cvSectionRun ? "yes" : "no"}`,
     `CV PDF Present: ${draft.artifacts.cvPdfBase64 ? "yes" : "no"}`,
     `Cover Letter Preview Present: ${draft.artifacts.coverLetterPreviewText ? "yes" : "no"}`,
     `Cover Letter PDF Present: ${draft.artifacts.coverLetterPdfBase64 ? "yes" : "no"}`,
@@ -240,6 +244,138 @@ export function buildCvLatexPrompt(
     "",
     "BASE CV LATEX",
     profile.baseCvLatex,
+  ].join("\n");
+}
+
+function buildRelevantSectionFacts(key: CvSectionKey, profile: Profile) {
+  switch (key) {
+    case "profile":
+      return [
+        `Name: ${profile.personalInfo.fullName}`,
+        `Headline: ${profile.personalInfo.headline}`,
+        `Summary: ${profile.summary}`,
+      ].join("\n");
+    case "experience":
+      return (
+        profile.experience
+          .map(
+            (item) =>
+              `${item.role} @ ${item.company} (${item.startDate} - ${item.endDate})\n${stringifyArray(item.highlights)}`,
+          )
+          .join("\n\n") || "No structured experience found."
+      );
+    case "projects":
+      return (
+        profile.projects
+          .map(
+            (item) =>
+              `${item.name}\nDescription: ${item.description}\nImpact: ${item.impact}\nTech: ${item.techStack.join(", ")}`,
+          )
+          .join("\n\n") || "No structured projects found."
+      );
+    case "education":
+      return (
+        profile.education
+          .map(
+            (item) =>
+              `${item.degree} in ${item.field} - ${item.institution} (${item.graduation})`,
+          )
+          .join("\n") || "No structured education found."
+      );
+    case "skills_languages":
+      return [
+        `Skills: ${profile.skills.join(", ") || "None"}`,
+        `Headline: ${profile.personalInfo.headline || "None"}`,
+      ].join("\n");
+  }
+}
+
+export function buildCvSectionPlannerPrompt(
+  template: PromptTemplates["cvSectionPlanner"],
+  profile: Profile,
+  draft: ApplicationDraft,
+) {
+  return [
+    template,
+    "",
+    "Rules:",
+    "- Build one shared brief for all section workers.",
+    "- Use only the real profile and approved brief.",
+    "- Focus on the best evidence, keyword targets, and what to deprioritize.",
+    "- Do not write LaTeX.",
+    "",
+    "PROFILE",
+    buildProfileContext(profile),
+    "",
+    "JOB DESCRIPTION",
+    draft.jobDescription,
+    "",
+    "APPROVED BRIEF",
+    JSON.stringify(draft.approvedBrief, null, 2),
+  ].join("\n");
+}
+
+export function buildCvSectionWorkerPrompt(
+  template: PromptTemplates["cvSectionWorker"],
+  section: CanonicalCvSection,
+  sharedBrief: string,
+  keywordTargets: string[],
+  profile: Profile,
+  draft: ApplicationDraft,
+) {
+  return [
+    template,
+    "",
+    "Rules:",
+    "- Edit only the provided section LaTeX.",
+    "- Preserve local macros, local formatting, and list structure when possible.",
+    "- Keep changes minimal and evidence-based.",
+    "- Do not add facts that are not present in the profile, section, or approved brief.",
+    "- Return valid LaTeX for this section only.",
+    "",
+    `SECTION: ${section.label}`,
+    "SHARED BRIEF",
+    sharedBrief,
+    "",
+    `KEYWORD TARGETS: ${keywordTargets.join(", ") || "None"}`,
+    "",
+    "RELEVANT PROFILE FACTS",
+    buildRelevantSectionFacts(section.key, profile),
+    "",
+    "JOB DESCRIPTION",
+    draft.jobDescription,
+    "",
+    "SECTION LATEX",
+    section.sourceLatex,
+  ].join("\n");
+}
+
+export function buildCvSectionReviewerPrompt(
+  template: PromptTemplates["cvSectionReviewer"],
+  drafts: Record<CvSectionKey, CvSectionDraft>,
+  sharedBrief: string,
+  keywordTargets: string[],
+) {
+  return [
+    template,
+    "",
+    "Rules:",
+    "- Review the rewritten sections together before assembly.",
+    "- Flag only concrete issues: duplication, inconsistency, scope drift, or missed high-value keyword coverage.",
+    "- If a section is acceptable, do not request rework.",
+    "",
+    "SHARED BRIEF",
+    sharedBrief,
+    "",
+    `KEYWORD TARGETS: ${keywordTargets.join(", ") || "None"}`,
+    "",
+    "SECTION DRAFTS",
+    Object.values(drafts)
+      .map(
+        (draft) =>
+          `## ${draft.label}\nRationale: ${draft.rationale}\nProposed LaTeX:\n${draft.proposedLatex}`,
+      )
+      .join("\n\n"),
   ].join("\n");
 }
 

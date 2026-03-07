@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState, startTransition } from "react";
 import { db, ensureSeedData } from "@/lib/db";
 import { defaultProfile, defaultSettings } from "@/lib/defaults";
 import type { AppExport, ApplicationDraft, Profile, Settings } from "@/lib/types";
-import { normalizeApplicationDraft, normalizeSettings } from "@/lib/workflow";
+import { normalizeApplicationDraft, normalizeProfile, normalizeSettings } from "@/lib/workflow";
 
 function useLiveValue<T>(loader: () => Promise<T>, initialValue: T) {
   const [value, setValue] = useState(initialValue);
@@ -58,7 +58,7 @@ export function useSettingsStore() {
 
 export function useProfileStore() {
   const loader = useCallback(
-    async () => (await db.profile.get("profile")) ?? defaultProfile,
+    async () => normalizeProfile((await db.profile.get("profile")) ?? defaultProfile),
     [],
   );
   const state = useLiveValue(
@@ -68,7 +68,7 @@ export function useProfileStore() {
 
   const save = async (next: Profile) => {
     await db.profile.put({
-      ...next,
+      ...normalizeProfile(next),
       updatedAt: new Date().toISOString(),
     });
   };
@@ -123,7 +123,7 @@ export async function exportAppData(): Promise<AppExport> {
 
   return {
     settings,
-    profile,
+    profile: normalizeProfile(profile),
     applications,
     exportedAt: new Date().toISOString(),
   };
@@ -132,7 +132,7 @@ export async function exportAppData(): Promise<AppExport> {
 export async function importAppData(data: AppExport) {
   await db.transaction("rw", db.settings, db.profile, db.applications, async () => {
     await db.settings.put(normalizeSettings(data.settings));
-    await db.profile.put(data.profile);
+    await db.profile.put(normalizeProfile(data.profile));
     await db.applications.clear();
     await db.applications.bulkPut(data.applications.map(normalizeApplicationDraft));
   });

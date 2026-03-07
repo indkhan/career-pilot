@@ -25,11 +25,19 @@ import { defaultProfile, defaultSettings } from "@/lib/defaults";
 import { parseExtraFiles } from "@/lib/file-text";
 import {
   fetchProviderModels,
+  extractCvSections,
   parseProfileFromCv,
   validateProviderKey,
 } from "@/lib/client-api";
+import { CvSectionManager } from "@/components/profile/cv-section-manager";
 import { exportAppData, importAppData, useProfileStore, useSettingsStore } from "@/lib/storage";
 import type { AppExport, ExtraFile, Profile, Settings } from "@/lib/types";
+import {
+  createEmptyCvSectionExtractionState,
+  normalizeCvSectionExtractionState,
+  resolveUnmatchedBlock,
+  upsertCanonicalSection,
+} from "@/lib/cv-sections";
 import { getActiveApiKey } from "@/lib/workflow";
 
 function commaSplit(value: string) {
@@ -50,6 +58,7 @@ export function ProfileEditor() {
   const [isTestingKey, setIsTestingKey] = useState(false);
   const [isLoadingModels, setIsLoadingModels] = useState(false);
   const [isParsingProfile, setIsParsingProfile] = useState(false);
+  const [isExtractingSections, setIsExtractingSections] = useState(false);
   const [isUploadingFiles, setIsUploadingFiles] = useState(false);
   const [availableModels, setAvailableModels] = useState<string[]>([]);
 
@@ -168,6 +177,7 @@ export function ProfileEditor() {
     setDraftProfile((current) => ({
       ...current,
       baseCvLatex: text,
+      cvSectionExtraction: createEmptyCvSectionExtractionState(),
     }));
     toast.success("Base CV loaded.");
   }
@@ -199,6 +209,60 @@ export function ProfileEditor() {
     } finally {
       setIsParsingProfile(false);
     }
+  }
+
+  async function handleExtractSections() {
+    try {
+      setIsExtractingSections(true);
+      const extraction = await extractCvSections({
+        latex: draftProfile.baseCvLatex,
+      });
+
+      setDraftProfile((current) => ({
+        ...current,
+        cvSectionExtraction: normalizeCvSectionExtractionState(extraction),
+      }));
+      toast.success("CV sections extracted.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "CV section extraction failed.");
+    } finally {
+      setIsExtractingSections(false);
+    }
+  }
+
+  function updateSectionLatex(key: keyof Profile["cvSectionExtraction"]["sections"], value: string) {
+    setDraftProfile((current) => ({
+      ...current,
+      cvSectionExtraction: upsertCanonicalSection(current.cvSectionExtraction, key, value),
+    }));
+  }
+
+  function updateUnmatchedTarget(blockId: string, targetKey: keyof Profile["cvSectionExtraction"]["sections"] | null) {
+    setDraftProfile((current) => ({
+      ...current,
+      cvSectionExtraction: {
+        ...current.cvSectionExtraction,
+        unmatchedBlocks: current.cvSectionExtraction.unmatchedBlocks.map((block) =>
+          block.id === blockId ? { ...block, targetKey } : block,
+        ),
+      },
+    }));
+  }
+
+  function resolveUnmatched(
+    blockId: string,
+    resolution: "keep_static" | "moved_to_section",
+    targetKey?: keyof Profile["cvSectionExtraction"]["sections"] | null,
+  ) {
+    setDraftProfile((current) => ({
+      ...current,
+      cvSectionExtraction: resolveUnmatchedBlock(
+        current.cvSectionExtraction,
+        blockId,
+        resolution,
+        targetKey ?? null,
+      ),
+    }));
   }
 
   async function handleExtraDocsUpload(files: FileList | null) {
@@ -428,18 +492,38 @@ export function ProfileEditor() {
                         setDraftProfile((current) => ({
                           ...current,
                           baseCvLatex: event.target.value,
+                          cvSectionExtraction: createEmptyCvSectionExtractionState(),
                         }))
                       }
                     />
                   </div>
-                  <Button
-                    variant="secondary"
-                    onClick={() => void handleParseProfile()}
-                    disabled={!draftProfile.baseCvLatex || isParsingProfile}
-                  >
-                    {isParsingProfile ? <LoaderCircle className="animate-spin" /> : <Sparkles />}
-                    Parse profile from CV
-                  </Button>
+                  <div className="flex flex-wrap gap-3">
+                    <Button
+                      variant="secondary"
+                      onClick={() => void handleParseProfile()}
+                      disabled={!draftProfile.baseCvLatex || isParsingProfile}
+                    >
+                      {isParsingProfile ? <LoaderCircle className="animate-spin" /> : <Sparkles />}
+                      Parse profile from CV
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      onClick={() => void handleExtractSections()}
+                      disabled={!draftProfile.baseCvLatex || isExtractingSections}
+                    >
+                      {isExtractingSections ? <LoaderCircle className="animate-spin" /> : <Sparkles />}
+                      Extract CV sections
+                    </Button>
+                  </div>
+                  <CvSectionManager
+                    baseCvLatex={draftProfile.baseCvLatex}
+                    extraction={draftProfile.cvSectionExtraction}
+                    isExtracting={isExtractingSections}
+                    onExtract={handleExtractSections}
+                    onSectionChange={updateSectionLatex}
+                    onUnmatchedTargetChange={updateUnmatchedTarget}
+                    onResolveUnmatched={resolveUnmatched}
+                  />
                 </AccordionContent>
               </AccordionItem>
 

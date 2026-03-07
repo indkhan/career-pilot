@@ -2,6 +2,9 @@
 
 import type {
   ApplicationDraft,
+  CvSectionExtractionState,
+  CvSectionKey,
+  CvSectionGenerationRun,
   LlmProvider,
   Profile,
   PromptTemplates,
@@ -94,6 +97,36 @@ export async function generateLatexArtifact(
   },
 ) {
   return postJson<LatexGenerationResult>(url, payload);
+}
+
+export async function extractCvSections(payload: { latex: string }) {
+  return postJson<CvSectionExtractionState>("/api/ai/extract-cv-sections", payload);
+}
+
+export async function generateCvSections(
+  payload: BasePayload & {
+    profile: Profile;
+    draft: ApplicationDraft;
+    templates: PromptTemplates;
+    regenerateKeys?: CvSectionKey[];
+    currentRun?: CvSectionGenerationRun | null;
+  },
+) {
+  return postJson<CvSectionGenerationRun>("/api/ai/generate-cv-sections", payload);
+}
+
+export async function assembleCvSections(
+  payload: BasePayload & {
+    profile: Profile;
+    draft: ApplicationDraft;
+    templates: PromptTemplates;
+    run: CvSectionGenerationRun;
+  },
+) {
+  return postJson<LatexGenerationResult & { sectionRun: CvSectionGenerationRun }>(
+    "/api/ai/assemble-cv",
+    payload,
+  );
 }
 
 export async function compileLatex(latex: string) {

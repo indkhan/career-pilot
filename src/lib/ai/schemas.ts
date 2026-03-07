@@ -56,3 +56,20 @@ export const jobAnalysisSchema = z.object({
   likelyGaps: z.array(z.string()),
   suggestedEdits: z.array(z.string()),
 });
+
+export const cvSectionPlanSchema = z.object({
+  sharedBrief: z.string(),
+  keywordTargets: z.array(z.string()),
+});
+
+export const cvSectionWorkerSchema = z.object({
+  proposedLatex: z.string(),
+  rationale: z.string(),
+});
+
+export const cvSectionReviewerSchema = z.object({
+  reviewerNotes: z.string(),
+  reworkKeys: z.array(
+    z.enum(["profile", "experience", "projects", "education", "skills_languages"]),
+  ),
+});

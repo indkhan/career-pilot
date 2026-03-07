@@ -18,21 +18,29 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { CvSectionReview, hasApprovedCvSections } from "@/components/application/cv-section-review";
 import { DocumentPreview } from "@/components/application/document-preview";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useApplicationsStore, useProfileStore, useSettingsStore } from "@/lib/storage";
 import {
+  assembleCvSections,
   base64ToPdfUrl,
   compileLatex,
+  generateCvSections,
   fetchProviderModels,
   generateLatexArtifact,
   generateTextArtifact,
   repairLatex,
   sendApplicationChat,
 } from "@/lib/client-api";
-import type { ApplicationDraft, ChatMessage, WorkflowStage } from "@/lib/types";
+import {
+  canGenerateCvFromSections,
+  isCvSectionExtractionCurrent,
+  summarizeCvSectionDrafts,
+} from "@/lib/cv-sections";
+import type { ApplicationDraft, ChatMessage, CvSectionKey, WorkflowStage } from "@/lib/types";
 import { cn, formatDate, makeId } from "@/lib/utils";
 import {
   getDiscussionStageLabel,
@@ -63,6 +71,15 @@ function downloadPdf(base64: string, filename: string) {
   link.href = `data:application/pdf;base64,${base64}`;
   link.download = filename;
   link.click();
+}
+
+function downloadTextFile(content: string, filename: string) {
+  const url = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
 }
 
 function getStepStatus(stage: WorkflowStage, step: StepKey): StepStatus {
@@ -561,6 +578,168 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
     }
   }
 
+  async function runCvSectionGeneration(
+    regenerateKeys?: CvSectionKey[],
+    actionKey = regenerateKeys?.length ? `cv-rework-${regenerateKeys[0]}` : "cv-sections",
+  ) {
+    if (!draft || !activeApiKey || !modelConfig) {
+      toast.error("Add a provider key in Profile first.");
+      return;
+    }
+
+    if (
+      !canGenerateCvFromSections(profile.cvSectionExtraction) ||
+      !isCvSectionExtractionCurrent(profile.cvSectionExtraction, profile.baseCvLatex)
+    ) {
+      toast.error("Resolve CV section extraction issues in Profile first.");
+      return;
+    }
+
+    try {
+      setLoadingAction(actionKey);
+      const run = await generateCvSections({
+        provider: modelConfig.provider,
+        apiKey: activeApiKey,
+        model: modelConfig.model,
+        profile,
+        draft,
+        templates: settings.promptTemplates,
+        regenerateKeys,
+        currentRun: draft.artifacts.cvSectionRun,
+      });
+
+      const previewText = summarizeCvSectionDrafts(run.drafts);
+
+      await persist({
+        ...draft,
+        pendingTransition: null,
+        workflowStage: "cv_preview_review",
+        artifacts: {
+          ...draft.artifacts,
+          cvSectionRun: run,
+          cvPreviewText: previewText,
+          cvPreviewDraftText: previewText,
+          cvLatex: "",
+          cvPdfBase64: "",
+          cvCompileError: "",
+          cvRepairLatex: "",
+          cvGenerationElapsedMs: 0,
+        },
+      });
+      toast.success("CV section drafts ready.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "CV section generation failed.");
+    } finally {
+      setLoadingAction(null);
+    }
+  }
+
+  function updateCvSectionDraft(key: CvSectionKey, value: string) {
+    if (!draft?.artifacts.cvSectionRun) {
+      return;
+    }
+
+    const nextRun = {
+      ...draft.artifacts.cvSectionRun,
+      drafts: {
+        ...draft.artifacts.cvSectionRun.drafts,
+        [key]: {
+          ...draft.artifacts.cvSectionRun.drafts[key],
+          proposedLatex: value,
+          status: "edited" as const,
+        },
+      },
+    };
+
+    void persist({
+      ...draft,
+      artifacts: {
+        ...draft.artifacts,
+        cvSectionRun: nextRun,
+        cvPreviewText: summarizeCvSectionDrafts(nextRun.drafts),
+        cvPreviewDraftText: summarizeCvSectionDrafts(nextRun.drafts),
+      },
+    });
+  }
+
+  function approveCvSection(key: CvSectionKey) {
+    if (!draft?.artifacts.cvSectionRun) {
+      return;
+    }
+
+    const current = draft.artifacts.cvSectionRun.drafts[key];
+    const status =
+      current.status === "edited" || current.proposedLatex !== current.sourceLatex ? "edited" : "approved";
+    const nextRun = {
+      ...draft.artifacts.cvSectionRun,
+      drafts: {
+        ...draft.artifacts.cvSectionRun.drafts,
+        [key]: {
+          ...current,
+          status,
+        },
+      },
+    };
+
+    void persist({
+      ...draft,
+      artifacts: {
+        ...draft.artifacts,
+        cvSectionRun: nextRun,
+      },
+    });
+  }
+
+  async function assembleCvPdf() {
+    if (!draft?.artifacts.cvSectionRun || !activeApiKey || !modelConfig) {
+      toast.error("Generate CV sections first.");
+      return;
+    }
+
+    if (!hasApprovedCvSections(draft.artifacts.cvSectionRun)) {
+      toast.error("Approve all five CV sections before assembly.");
+      return;
+    }
+
+    try {
+      setLoadingAction("cv-assemble");
+      const result = await assembleCvSections({
+        provider: modelConfig.provider,
+        apiKey: activeApiKey,
+        model: modelConfig.model,
+        profile,
+        draft,
+        templates: settings.promptTemplates,
+        run: draft.artifacts.cvSectionRun,
+      });
+
+      await persist({
+        ...draft,
+        pendingTransition: null,
+        workflowStage: "cv_pdf_review",
+        artifacts: {
+          ...draft.artifacts,
+          cvSectionRun: result.sectionRun,
+          cvLatex: result.latex,
+          cvPdfBase64: result.pdfBase64 ?? "",
+          cvCompileError: result.compileError ?? "",
+          cvRepairLatex: result.repairLatex ?? "",
+          cvGenerationElapsedMs: result.elapsedMs ?? 0,
+        },
+      });
+
+      if (!result.pdfBase64) {
+        toast.error("LaTeX assembled, but PDF compilation failed.");
+      } else {
+        toast.success("CV PDF ready.");
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "CV assembly failed.");
+    } finally {
+      setLoadingAction(null);
+    }
+  }
+
   async function compileWithRepair(kind: PreviewKind, latex: string) {
     const currentModelConfig = modelConfig;
 
@@ -718,11 +897,28 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
     if (!draft) return;
 
     const nextDraft = appendAssistantMessage(
-      {
-        ...draft,
-        pendingTransition: null,
-        workflowStage: kind === "cv" ? "cv_discussion" : "cover_letter_discussion",
-      },
+      kind === "cv"
+        ? {
+            ...draft,
+            pendingTransition: null,
+            workflowStage: "cv_discussion",
+            artifacts: {
+              ...draft.artifacts,
+              cvSectionRun: null,
+              cvPreviewText: "",
+              cvPreviewDraftText: "",
+              cvLatex: "",
+              cvPdfBase64: "",
+              cvCompileError: "",
+              cvRepairLatex: "",
+              cvGenerationElapsedMs: 0,
+            },
+          }
+        : {
+            ...draft,
+            pendingTransition: null,
+            workflowStage: "cover_letter_discussion",
+          },
       getDiscussionResetMessage(kind),
     );
 
@@ -768,6 +964,9 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
   const isChatLoading = loadingAction === "chat";
   const cvPreview = getPreviewValues(draft, "cv");
   const coverLetterPreview = getPreviewValues(draft, "coverLetter");
+  const cvSectionsReady =
+    canGenerateCvFromSections(profile.cvSectionExtraction) &&
+    isCvSectionExtractionCurrent(profile.cvSectionExtraction, profile.baseCvLatex);
 
   return (
     <>
@@ -910,105 +1109,42 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
                     title="The CV strategy is agreed"
                     description={draft.pendingTransition.reason}
                   >
+                    {!cvSectionsReady ? (
+                      <div className="mb-4 rounded-[22px] border border-amber-400/20 bg-amber-400/8 px-4 py-3 text-sm text-amber-100">
+                        Refresh and resolve canonical CV sections in Profile before running the CV agents.
+                      </div>
+                    ) : null}
                     <div className="flex flex-wrap gap-3">
                       <Button
-                        onClick={() =>
-                          void runTextGenerator(
-                            "cv-preview",
-                            "/api/ai/generate-cv-preview",
-                            "cvPreviewText",
-                          )
-                        }
-                        disabled={loadingAction === "cv-preview"}
+                        onClick={() => void runCvSectionGeneration()}
+                        disabled={loadingAction === "cv-sections" || !cvSectionsReady}
                       >
-                        {loadingAction === "cv-preview" ? (
+                        {loadingAction === "cv-sections" ? (
                           <LoaderCircle className="animate-spin" />
                         ) : (
                           <FileText />
                         )}
-                        Make now
+                        Generate section drafts
                       </Button>
                     </div>
                   </ThreadCard>
                 ) : null}
 
-                {draft.workflowStage === "cv_preview_review" && draft.artifacts.cvPreviewText ? (
+                {draft.workflowStage === "cv_preview_review" && draft.artifacts.cvSectionRun ? (
                   <ThreadCard
-                    badge="CV preview"
-                    title="Review the tailored CV text"
-                    description="You can edit the preview directly here or keep chatting for more changes before generating the PDF."
+                    badge="CV sections"
+                    title="Review the tailored CV sections"
+                    description="Approve or edit each section, request targeted rework, then assemble the final CV PDF."
                   >
-                    <div className="space-y-4">
-                      {draft.pendingTransition?.type === "complete_cv_preview_review" ? (
-                        <div className="rounded-[22px] border border-emerald-400/20 bg-emerald-400/10 px-4 py-3 text-sm text-emerald-100">
-                          The assistant thinks this preview is ready for PDF.
-                        </div>
-                      ) : null}
-                      <Textarea
-                        className="min-h-[22rem] border-white/10 bg-black/20 text-white"
-                        value={previewEditors.cv}
-                        onChange={(event) =>
-                          setPreviewEditors((current) => ({
-                            ...current,
-                            cv: event.target.value,
-                          }))
-                        }
-                      />
-                      <div className="flex flex-wrap gap-3">
-                        <Button
-                          variant="secondary"
-                          onClick={() => void savePreviewDraft("cv", previewEditors.cv)}
-                        >
-                          Save edits
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          onClick={() =>
-                            setPreviewEditors((current) => ({
-                              ...current,
-                              cv: draft.artifacts.cvPreviewText,
-                            }))
-                          }
-                        >
-                          Reset to generated
-                        </Button>
-                        <Button
-                          variant="secondary"
-                          onClick={() =>
-                            void runTextGenerator(
-                              "cv-preview",
-                              "/api/ai/generate-cv-preview",
-                              "cvPreviewText",
-                            )
-                          }
-                          disabled={loadingAction === "cv-preview"}
-                        >
-                          {loadingAction === "cv-preview" ? (
-                            <LoaderCircle className="animate-spin" />
-                          ) : (
-                            <RefreshCcw />
-                          )}
-                          Regenerate
-                        </Button>
-                        <Button
-                          onClick={() =>
-                            void runLatexGenerator(
-                              "cv-latex",
-                              "/api/ai/generate-cv-latex",
-                              "cv",
-                            )
-                          }
-                          disabled={loadingAction === "cv-latex"}
-                        >
-                          {loadingAction === "cv-latex" ? (
-                            <LoaderCircle className="animate-spin" />
-                          ) : (
-                            <Sparkles />
-                          )}
-                          Generate PDF
-                        </Button>
-                      </div>
-                    </div>
+                    <CvSectionReview
+                      run={draft.artifacts.cvSectionRun}
+                      loadingAction={loadingAction}
+                      onDraftChange={updateCvSectionDraft}
+                      onApprove={approveCvSection}
+                      onRequestRework={(key) => runCvSectionGeneration([key], `cv-rework-${key}`)}
+                      onRegenerateAll={() => runCvSectionGeneration()}
+                      onAssemble={assembleCvPdf}
+                    />
                   </ThreadCard>
                 ) : null}
 
@@ -1051,6 +1187,20 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
                               <Download />
                               Download
                             </Button>
+                            {draft.artifacts.cvLatex ? (
+                              <Button
+                                variant="secondary"
+                                onClick={() =>
+                                  downloadTextFile(
+                                    draft.artifacts.cvLatex,
+                                    `${draft.companyName}-cv.tex`,
+                                  )
+                                }
+                              >
+                                <Download />
+                                Download LaTeX
+                              </Button>
+                            ) : null}
                           </>
                         ) : null}
                         <Button variant="ghost" onClick={() => void moveBackToDiscussion("cv")}>
@@ -1326,6 +1476,20 @@ export function ApplicationWorkspace({ applicationId }: { applicationId: string 
                             <Download />
                             Download CV
                           </Button>
+                          {draft.artifacts.cvLatex ? (
+                            <Button
+                              variant="secondary"
+                              onClick={() =>
+                                downloadTextFile(
+                                  draft.artifacts.cvLatex,
+                                  `${draft.companyName}-cv.tex`,
+                                )
+                              }
+                            >
+                              <Download />
+                              Download CV LaTeX
+                            </Button>
+                          ) : null}
                         </>
                       ) : null}
                       {draft.artifacts.coverLetterPdfBase64 ? (

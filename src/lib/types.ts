@@ -39,6 +39,62 @@ export interface ProjectEntry {
   link: string;
 }
 
+export type CvSectionKey =
+  | "profile"
+  | "experience"
+  | "projects"
+  | "education"
+  | "skills_languages";
+
+export type CanonicalCvSectionStatus = "ready" | "needs_review";
+
+export interface CanonicalCvSection {
+  key: CvSectionKey;
+  label: string;
+  sourceLatex: string;
+  plainText: string;
+  detectedHeadings: string[];
+  status: CanonicalCvSectionStatus;
+  unmatchedReason: string;
+}
+
+export type UnmatchedCvBlockResolution =
+  | "unresolved"
+  | "keep_static"
+  | "moved_to_section";
+
+export interface UnmatchedCvBlock {
+  id: string;
+  heading: string;
+  latex: string;
+  plainText: string;
+  resolution: UnmatchedCvBlockResolution;
+  targetKey: CvSectionKey | null;
+}
+
+export type CvSectionTemplateSegment =
+  | {
+      type: "static";
+      latex: string;
+    }
+  | {
+      type: "section";
+      key: CvSectionKey;
+    }
+  | {
+      type: "unmatched";
+      blockId: string;
+    };
+
+export interface CvSectionExtractionState {
+  sections: Record<CvSectionKey, CanonicalCvSection>;
+  unmatchedLatex: string;
+  unmatchedBlocks: UnmatchedCvBlock[];
+  lastExtractedAt: string;
+  sourceHash: string;
+  template: CvSectionTemplateSegment[];
+}
+
 export interface ExtraFile {
   id: string;
   name: string;
@@ -56,6 +112,9 @@ export interface PromptTemplates {
   chatStageEmailDiscussion: string;
   cvPreview: string;
   cvLatex: string;
+  cvSectionPlanner: string;
+  cvSectionWorker: string;
+  cvSectionReviewer: string;
   coverLetterPreview: string;
   coverLetterLatex: string;
   emailDraft: string;
@@ -107,6 +166,7 @@ export interface Profile {
   projects: ProjectEntry[];
   baseCvLatex: string;
   cvPlainText: string;
+  cvSectionExtraction: CvSectionExtractionState;
   extraFiles: ExtraFile[];
   extraNotes: string;
   coverLetterPreferences: string;
@@ -143,6 +203,7 @@ export interface ApplicationArtifacts {
   cvCompileError: string;
   cvRepairLatex: string;
   cvGenerationElapsedMs: number;
+  cvSectionRun: CvSectionGenerationRun | null;
   coverLetterPreviewText: string;
   coverLetterPreviewDraftText: string;
   coverLetterLatex: string;
@@ -151,6 +212,31 @@ export interface ApplicationArtifacts {
   coverLetterRepairLatex: string;
   coverLetterGenerationElapsedMs: number;
   emailText: string;
+}
+
+export type CvSectionDraftStatus =
+  | "pending"
+  | "generated"
+  | "approved"
+  | "edited"
+  | "rework_requested";
+
+export interface CvSectionDraft {
+  key: CvSectionKey;
+  label: string;
+  sourceLatex: string;
+  proposedLatex: string;
+  rationale: string;
+  status: CvSectionDraftStatus;
+}
+
+export interface CvSectionGenerationRun {
+  sharedBrief: string;
+  keywordTargets: string[];
+  reviewerNotes: string;
+  drafts: Record<CvSectionKey, CvSectionDraft>;
+  assembledLatex: string;
+  lastGeneratedAt: string;
 }
 
 export interface ApplicationDraft {
