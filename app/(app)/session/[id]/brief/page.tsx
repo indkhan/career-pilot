@@ -2,8 +2,8 @@ export const dynamic = 'force-dynamic'
 
 import { createServerSupabaseClient } from '@/lib/supabase/server'
 import { notFound } from 'next/navigation'
-import Link from 'next/link'
 import { type JDData, type CompanyData, type GapData } from '@/lib/types'
+import { ConfirmBriefButton } from '@/components/agent/ConfirmBriefButton'
 
 interface Props {
   params: Promise<{ id: string }>
@@ -133,12 +133,7 @@ export default async function BriefPage({ params }: Props) {
 
       {/* CTA */}
       <div className="pt-2">
-        <Link
-          href={`/session/${id}/negotiate`}
-          className="inline-flex items-center justify-center rounded-md bg-primary px-6 py-3 text-sm font-medium text-primary-foreground shadow hover:bg-primary/90 transition-colors"
-        >
-          Looks good — start tailoring →
-        </Link>
+        <ConfirmBriefButton applicationId={id} />
       </div>
     </div>
   )

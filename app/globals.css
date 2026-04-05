@@ -31,3 +31,16 @@
     color: var(--color-foreground);
   }
 }
+
+@keyframes slide-up {
+  from { opacity: 0; transform: translateY(12px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.animate-slide-up {
+  animation: slide-up 0.3s ease-out both;
+}
+
+.animate-slide-up-delayed {
+  animation: slide-up 0.3s ease-out 0.1s both;
+}

@@ -5,7 +5,6 @@ import { parseJD } from '@/lib/agent/jd-parser'
 import { researchCompany } from '@/lib/agent/researcher'
 import { analyseGaps } from '@/lib/agent/gap-analyser'
 import { type SessionState, type Profile } from '@/lib/types'
-import { randomUUID } from 'crypto'
 
 export const runtime = 'nodejs'
 export const maxDuration = 30
@@ -64,7 +63,8 @@ export async function POST(request: Request) {
     }
 
     const applicationId = application.id
-    const sessionId = randomUUID()
+    // Use applicationId as sessionId so URL params are unambiguous throughout the session flow
+    const sessionId = applicationId
 
     // 5. Create Redis session
     const initialSession: SessionState = {
