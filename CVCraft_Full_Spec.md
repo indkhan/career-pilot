@@ -1,7 +1,7 @@
 # CVCraft — Full Technical Specification
 
 > **Stack:** Next.js 14 (App Router) · Supabase (Auth + Postgres + Storage) · Upstash Redis · Claude claude-sonnet-4-6 + GPT-4o · Tectonic (LaTeX → PDF) · Vercel · SSE streaming  
-> **Version:** 1.0 · English + German output · Freemium (no payments integration yet)
+> **Version:** 1.0 · Freemium (no payments integration yet)
 
 ---
 
@@ -20,12 +20,11 @@
 11. [PDF generation pipeline](#11-pdf-generation-pipeline)
 12. [File storage (Supabase Storage)](#12-file-storage-supabase-storage)
 13. [Freemium credit system](#13-freemium-credit-system)
-14. [i18n — English + German](#14-i18n--english--german)
-15. [LLM routing — Claude vs GPT-4o](#15-llm-routing--claude-vs-gpt-4o)
-16. [Data flow — end to end](#16-data-flow--end-to-end)
-17. [Error handling](#17-error-handling)
-18. [Vercel deployment config](#18-vercel-deployment-config)
-19. [Build order and milestones](#19-build-order-and-milestones)
+14. [LLM routing — Claude vs GPT-4o](#14-llm-routing--claude-vs-gpt-4o)
+15. [Data flow — end to end](#15-data-flow--end-to-end)
+16. [Error handling](#16-error-handling)
+17. [Vercel deployment config](#17-vercel-deployment-config)
+18. [Build order and milestones](#18-build-order-and-milestones)
 
 ---
 
@@ -1431,79 +1430,7 @@ The frontend shows the credit count in the top nav. On 402, it renders an upgrad
 
 ---
 
-## 14. i18n — English + German
-
-### 14.1 Strategy
-
-- **Agent output language** (CV text, cover letter text, reasoning) is controlled by `output_language` stored per application. Passed as a parameter to every LLM call.
-- **UI language** is controlled by Next.js `next-intl` with a `[locale]` route segment.
-- These are independent — a German user can generate an English CV.
-
-### 14.2 Setup
-
-```bash
-npm install next-intl
-```
-
-```
-app/
-├── [locale]/
-│   ├── layout.tsx
-│   ├── page.tsx
-│   ├── (auth)/...
-│   └── (app)/...
-messages/
-├── en.json
-└── de.json
-```
-
-```json
-// messages/en.json (excerpt)
-{
-  "agent": {
-    "brief_title": "Here's what I found",
-    "tone_question": "How do you want this CV to read?",
-    "tone_formal": "Formal",
-    "tone_conversational": "Conversational",
-    "tone_technical": "Technical",
-    "accept": "Use this",
-    "reject": "Keep original",
-    "override_placeholder": "Tell me what to do differently...",
-    "credits_remaining": "{count} free generations remaining this month"
-  }
-}
-```
-
-```json
-// messages/de.json (excerpt)
-{
-  "agent": {
-    "brief_title": "Das habe ich herausgefunden",
-    "tone_question": "Wie soll der Lebenslauf klingen?",
-    "tone_formal": "Formell",
-    "tone_conversational": "Persönlich",
-    "tone_technical": "Technisch",
-    "accept": "Übernehmen",
-    "reject": "Original behalten",
-    "override_placeholder": "Sag mir, was ich anders machen soll...",
-    "credits_remaining": "{count} kostenlose Generierungen diesen Monat"
-  }
-}
-```
-
-### 14.3 Language passed to LLMs
-
-Every LLM call receives `language: 'en' | 'de'` and the system prompt instructs accordingly:
-
-```
-Output language: ${language === 'de' ? 'German' : 'English'}
-```
-
-This means both the CV text and the agent's recruiter-voice reasoning are in the selected language.
-
----
-
-## 15. LLM Routing — Claude vs GPT-4o
+## 14. LLM routing — Claude vs GPT-4o
 
 ```typescript
 // lib/llm/router.ts
@@ -1538,7 +1465,7 @@ export const TASK_LLM: Record<Task, 'claude' | 'gpt4o'> = {
 
 ---
 
-## 16. Data Flow — End to End
+## 15. Data Flow — End to End
 
 This is the complete request sequence for one full application session.
 
@@ -1624,9 +1551,9 @@ USER                    BROWSER                  API                   EXTERNAL
 
 ---
 
-## 17. Error Handling
+## 16. Error Handling
 
-### 17.1 LLM failures
+### 16.1 LLM failures
 
 All LLM calls are wrapped in a retry helper with exponential backoff:
 
@@ -1698,7 +1625,7 @@ type APIError = {
 
 ---
 
-## 18. Vercel Deployment Config
+## 17. Vercel Deployment Config
 
 ```json
 // vercel.json
@@ -1736,7 +1663,7 @@ Ensure it's executable. Vercel runs on Amazon Linux 2 — the binary must be com
 
 ---
 
-## 19. Build Order and Milestones
+## 18. Build Order and Milestones
 
 ### Sprint 1 — Auth + profile (week 1–2)
 - [ ] Supabase project setup, Google OAuth configured
@@ -1798,16 +1725,12 @@ Ensure it's executable. Vercel runs on Amazon Linux 2 — the binary must be com
 
 **Gate:** Does the generated PDF look good? Test all three tone variants.
 
-### Sprint 7 — German language (week 9)
-- [ ] `next-intl` setup with `[locale]` routes
-- [ ] `en.json` and `de.json` message files
-- [ ] Language picker in UI
-- [ ] Test all LLM calls with `language: 'de'`
-
-### Sprint 8 — Polish and hardening (week 10)
+### Sprint 7 — Polish and hardening (week 9)
 - [ ] Error handling across all API routes
 - [ ] Session expiry recovery flow
 - [ ] PDF compile retry UI
+
+### Sprint 8 — Performance and monitoring (week 10)
 - [ ] Retry helper on all LLM calls
 - [ ] Vercel deployment + environment variable setup
 - [ ] End-to-end test with real users
