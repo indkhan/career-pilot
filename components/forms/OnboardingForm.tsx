@@ -106,6 +106,9 @@ export default function OnboardingForm() {
   const [step, setStep] = useState(1)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [uploading, setUploading] = useState(false)
+  const [uploadError, setUploadError] = useState<string | null>(null)
+  const [autoFilled, setAutoFilled] = useState(false)
   const router = useRouter()
   const supabase = createClient()
 
@@ -115,6 +118,7 @@ export default function OnboardingForm() {
     handleSubmit,
     formState: { errors },
     trigger,
+    reset,
     setValue,
     watch,
   } = useForm<FormData>({
@@ -158,6 +162,32 @@ export default function OnboardingForm() {
       if (!valid) return
     }
     if (step < TOTAL_STEPS) setStep((s) => s + 1)
+  }
+
+  async function handleCVUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setUploading(true)
+    setUploadError(null)
+    setAutoFilled(false)
+    try {
+      const fd = new globalThis.FormData()
+      fd.append('file', file)
+      const res = await fetch('/api/cv-parse', { method: 'POST', body: fd })
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body.error ?? 'Could not read CV')
+      }
+      const extracted = await res.json()
+      reset(extracted)
+      setAutoFilled(true)
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Failed to parse CV')
+    } finally {
+      setUploading(false)
+      // Clear the input so the same file can be re-uploaded if needed
+      e.target.value = ''
+    }
   }
 
   async function onSubmit(data: FormData) {
@@ -260,6 +290,34 @@ export default function OnboardingForm() {
           {step === 1 && (
             <div className="space-y-4">
               <h2 className="text-2xl font-semibold">Tell us about yourself</h2>
+
+              {/* CV Upload */}
+              <div className="rounded-lg border border-dashed border-border bg-muted/30 p-4 space-y-2">
+                <p className="text-sm font-medium">Already have a CV?</p>
+                <p className="text-xs text-muted-foreground">Upload your PDF and we&apos;ll fill in the form for you.</p>
+                <label className={cn(
+                  'inline-flex cursor-pointer items-center gap-2 rounded-md border border-input bg-background px-3 py-2 text-sm font-medium shadow-sm hover:bg-accent transition-colors',
+                  uploading && 'opacity-50 pointer-events-none'
+                )}>
+                  {uploading ? 'Analysing…' : 'Upload CV (PDF)'}
+                  <input
+                    type="file"
+                    accept="application/pdf"
+                    className="sr-only"
+                    onChange={handleCVUpload}
+                    disabled={uploading}
+                  />
+                </label>
+                {uploadError && (
+                  <p className="text-xs text-destructive">{uploadError}</p>
+                )}
+                {autoFilled && (
+                  <p className="text-xs text-green-600 dark:text-green-400">
+                    CV analysed — fields pre-filled. Review and edit each step.
+                  </p>
+                )}
+              </div>
+
               <Field label="Full name *" error={errors.full_name?.message}>
                 <input {...register('full_name')} placeholder="Jane Smith" className={inputClass} />
               </Field>
