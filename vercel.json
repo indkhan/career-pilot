@@ -1,0 +1,7 @@
+{
+  "functions": {
+    "app/api/generate/route.ts": { "maxDuration": 60 },
+    "app/api/agent/start/route.ts": { "maxDuration": 30 },
+    "app/api/stream/[sessionId]/route.ts": { "maxDuration": 300 }
+  }
+}
