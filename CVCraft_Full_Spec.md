@@ -1,6 +1,6 @@
 # CVCraft — Full Technical Specification
 
-> **Stack:** Next.js 14 (App Router) · Supabase (Auth + Postgres + Storage) · Upstash Redis · Claude claude-sonnet-4-6 + GPT-4o · Tectonic (LaTeX → PDF) · Vercel · SSE streaming  
+> **Stack:** Next.js 16 (App Router, Turbopack, React 19.2) · Supabase (Auth + Postgres + Storage) · Upstash Redis · Vercel AI SDK v6 (`@ai-sdk/google`) + Gemini (`gemini-3-1-pro` / `gemini-3-1-flash`) · Tectonic (LaTeX → PDF) · Vercel · SSE streaming  
 > **Version:** 1.0 · Freemium (no payments integration yet)
 
 ---
@@ -20,7 +20,7 @@
 11. [PDF generation pipeline](#11-pdf-generation-pipeline)
 12. [File storage (Supabase Storage)](#12-file-storage-supabase-storage)
 13. [Freemium credit system](#13-freemium-credit-system)
-14. [LLM routing — Claude vs GPT-4o](#14-llm-routing--claude-vs-gpt-4o)
+14. [LLM routing — Gemini Pro vs Gemini Flash](#14-llm-routing--gemini-pro-vs-gemini-flash)
 15. [Data flow — end to end](#15-data-flow--end-to-end)
 16. [Error handling](#16-error-handling)
 17. [Vercel deployment config](#17-vercel-deployment-config)
@@ -31,7 +31,7 @@
 ## 1. Architecture Overview
 
 ```
-Browser (Next.js 14 App Router)
+Browser (Next.js 16 App Router, React 19.2, Turbopack)
         │
         │  HTTPS / SSE
         ▼
@@ -50,9 +50,9 @@ Vercel Edge / Node runtime
   │
   ├── Upstash Redis         Live session state during agent run
   │
-  ├── LLM APIs
-  │     ├── Anthropic       Claude claude-sonnet-4-6  → cover letter, research, voice
-  │     └── OpenAI          GPT-4o           → JD parsing, gap analysis, LaTeX fill
+  ├── Vercel AI SDK v6 (ai@6.x, @ai-sdk/google)
+  │     ├── gemini-3-1-pro   → JD parsing, CV rewriting, cover letter, company research
+  │     └── gemini-3-1-flash → gap analysis, LaTeX fill, extractions, status checks
   │
   └── Tectonic (Docker)     LaTeX → PDF (Vercel serverless function, 60s timeout)
 ```
@@ -66,7 +66,8 @@ Vercel Edge / Node runtime
 | Session state | Upstash Redis | Serverless-compatible, TTL built-in, fast reads |
 | Streaming | SSE | Simpler than WebSockets for one-way server→client flow |
 | PDF | Tectonic in serverless function | No server to maintain, cold start acceptable for this use case |
-| LLM | Claude + GPT-4o | Claude for human writing quality, GPT-4o for structured JSON extraction |
+| LLM | Vercel AI SDK v6 + Gemini only | Single SDK surface; `gemini-3-1-pro` for quality-sensitive prose; `gemini-3-1-flash` for structured extraction; `generateObject()` eliminates manual JSON parsing |
+| Bundler | Turbopack (Next.js 16 default) | Stable since Oct 2025; 5-10x faster Fast Refresh, 2-5x faster CI builds vs Webpack |
 
 ---
 
@@ -129,21 +130,21 @@ cvcraft/
 │   │   └── middleware.ts               Auth middleware
 │   ├── redis/
 │   │   └── client.ts                   Upstash Redis client
-│   ├── llm/
-│   │   ├── claude.ts                   Anthropic SDK wrapper
-│   │   ├── openai.ts                   OpenAI SDK wrapper
-│   │   └── router.ts                   Task → LLM routing
+│   ├── ai/
+│   │   ├── gemini.ts                   Google provider; exports geminiPro + geminiFlash
+│   │   ├── agents.ts                   ToolLoopAgent factory functions
+│   │   └── tools.ts                    Tool definitions via tool() + Zod schemas
 │   ├── agent/
 │   │   ├── session.ts                  Session read/write helpers
-│   │   ├── jd-parser.ts                Phase 1a: JD extraction
-│   │   ├── researcher.ts               Phase 1b: company research
-│   │   ├── gap-analyser.ts             Phase 1c: gap analysis
-│   │   ├── proposer.ts                 Phase 2: section rewriter
-│   │   ├── cl-interviewer.ts           Phase 3a: CL question generator
-│   │   ├── cl-writer.ts                Phase 3b: CL drafter
+│   │   ├── jd-parser.ts                Phase 1a: JD extraction (gemini-3-1-pro + generateObject)
+│   │   ├── researcher.ts               Phase 1b: company research (gemini-3-1-pro + ToolLoopAgent)
+│   │   ├── gap-analyser.ts             Phase 1c: gap analysis (gemini-3-1-flash + generateObject)
+│   │   ├── proposer.ts                 Phase 2: section rewriter (gemini-3-1-pro + generateObject)
+│   │   ├── cl-interviewer.ts           Phase 3a: CL question generator (gemini-3-1-pro + generateObject)
+│   │   ├── cl-writer.ts                Phase 3b: CL drafter (gemini-3-1-pro + generateObject)
 │   │   └── state-machine.ts            State transitions + validation
 │   ├── pdf/
-│   │   ├── latex-filler.ts             Template population
+│   │   ├── latex-filler.ts             Template population (gemini-3-1-flash + generateText)
 │   │   └── compiler.ts                 Tectonic invocation
 │   ├── storage/
 │   │   └── uploads.ts                  Supabase Storage helpers
@@ -176,9 +177,8 @@ SUPABASE_SERVICE_ROLE_KEY=eyJ...        # server-only, never expose to client
 UPSTASH_REDIS_REST_URL=https://xxxx.upstash.io
 UPSTASH_REDIS_REST_TOKEN=AX...
 
-# LLMs
-ANTHROPIC_API_KEY=sk-ant-...
-OPENAI_API_KEY=sk-...
+# Google Gemini (Vercel AI SDK v6)
+GOOGLE_GENERATIVE_AI_API_KEY=AIza...      # get from aistudio.google.com
 
 # App
 NEXT_PUBLIC_APP_URL=https://cvcraft.app  # or http://localhost:3000 locally
@@ -339,8 +339,8 @@ export function createClient() {
 import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 
-export function createServerSupabaseClient() {
-  const cookieStore = cookies()
+export async function createServerSupabaseClient() {
+  const cookieStore = await cookies() // Next.js 16: cookies() is async — must await
   return createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
@@ -421,6 +421,8 @@ export const config = {
   matcher: ['/((?!_next/static|_next/image|favicon.ico|api/auth).*)']
 }
 ```
+
+> **Next.js 16:** CVCraft middleware runs on the Edge runtime — no changes needed. If Node.js runtime is required in future, rename the export to `proxy` (the `middleware` export name is deprecated for the Node runtime in Next.js 16). The `cookies()` async change does not affect Edge middleware.
 
 ---
 
@@ -672,162 +674,186 @@ SSE endpoint. Reads from Redis and pushes phase updates to the browser.
 
 ## 8. AI Agent — Full Pipeline
 
-### 8.1 LLM clients
+### 8.1 AI provider setup
 
 ```typescript
-// lib/llm/claude.ts
-import Anthropic from '@anthropic-ai/sdk'
+// lib/ai/gemini.ts
+import { google } from '@ai-sdk/google'
 
-const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+// Complex tasks: prose generation, multi-step reasoning, tool use
+export const geminiPro   = google('gemini-3-1-pro')
 
-export async function callClaude(systemPrompt: string, userPrompt: string): Promise<string> {
-  const msg = await client.messages.create({
-    model: 'claude-sonnet-4-6',
-    max_tokens: 2048,
-    system: systemPrompt,
-    messages: [{ role: 'user', content: userPrompt }]
+// Simple tasks: structured extraction, classifications, template fill
+export const geminiFlash = google('gemini-3-1-flash')
+
+// Env var read automatically: GOOGLE_GENERATIVE_AI_API_KEY
+```
+
+```typescript
+// lib/ai/tools.ts
+import { tool } from 'ai'
+import { z } from 'zod'
+
+export const webSearchTool = tool({
+  description: 'Search the web for current information about a company',
+  parameters: z.object({ query: z.string() }),
+  execute: async ({ query }) => {
+    // implementation: Brave Search / Serper API call
+    // or use Gemini native grounding if @ai-sdk/google exposes it
+  }
+})
+```
+
+```typescript
+// lib/ai/agents.ts
+import { ToolLoopAgent } from 'ai'
+import { geminiPro } from './gemini'
+import { webSearchTool } from './tools'
+
+export function createResearchAgent() {
+  return new ToolLoopAgent({
+    model: geminiPro,
+    tools: { webSearch: webSearchTool },
+    maxSteps: 5,  // prevents runaway loops; research completes in 2-3 steps
+    system: `You are researching a company to help a job candidate.
+Be specific. Use only information you can verify.`
   })
-  return (msg.content[0] as { type: 'text'; text: string }).text
-}
-
-// lib/llm/openai.ts
-import OpenAI from 'openai'
-
-const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
-
-export async function callGPT4o(systemPrompt: string, userPrompt: string): Promise<string> {
-  const res = await client.chat.completions.create({
-    model: 'gpt-4o',
-    response_format: { type: 'json_object' },
-    messages: [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: userPrompt }
-    ]
-  })
-  return res.choices[0].message.content!
 }
 ```
 
-### 8.2 Phase 1a — JD Parser (GPT-4o)
+**Three AI SDK patterns used across the pipeline:**
+
+- **Pattern A — Structured extraction** (most phases): `generateObject({ model, schema, system, prompt })` → typed, validated object. No `JSON.parse()`, no code-fence stripping, no manual retry for schema failures.
+- **Pattern B — Tool-calling agent loop** (company research): `ToolLoopAgent.run()` → `generateObject` for structuring the result.
+- **Pattern C — Free-text generation** (LaTeX fill): `generateText({ model, system, prompt })` → raw string. Used only when output is not schema-bound.
+
+### 8.2 Phase 1a — JD Parser (gemini-3-1-pro + generateObject)
 
 ```typescript
 // lib/agent/jd-parser.ts
+import { generateObject } from 'ai'
+import { z } from 'zod'
+import { geminiPro } from '@/lib/ai/gemini'
+
+const JDSchema = z.object({
+  role_title:        z.string(),
+  company_name:      z.string(),
+  seniority:         z.enum(['junior','mid','senior','lead','principal','unknown']),
+  employment_type:   z.string(),
+  required_skills:   z.array(z.string()),
+  preferred_skills:  z.array(z.string()),
+  responsibilities:  z.array(z.string()),
+  culture_signals:   z.array(z.string()),
+  tech_stack:        z.array(z.string()),
+  years_required:    z.number().nullable(),
+  domain:            z.string(),
+  tone:              z.enum(['formal','startup','technical','mixed']),
+  location:          z.string().nullable(),
+  remote:            z.boolean().nullable()
+})
 
 export async function parseJD(jdText: string, language: 'en' | 'de'): Promise<JDData> {
-  const system = `You are a senior technical recruiter. Extract structured data from the job description.
-Output language for fields: ${language === 'de' ? 'German' : 'English'}.
-Return ONLY valid JSON. No other text.`
-
-  const user = `Job description:
-${jdText}
-
-Return this exact JSON shape:
-{
-  "role_title": string,
-  "company_name": string,
-  "seniority": "junior" | "mid" | "senior" | "lead" | "principal" | "unknown",
-  "employment_type": string,
-  "required_skills": string[],
-  "preferred_skills": string[],
-  "responsibilities": string[],
-  "culture_signals": string[],
-  "tech_stack": string[],
-  "years_required": number | null,
-  "domain": string,
-  "tone": "formal" | "startup" | "technical" | "mixed",
-  "location": string | null,
-  "remote": boolean | null
-}`
-
-  const raw = await callGPT4o(system, user)
-  return JSON.parse(raw) as JDData
+  const { object } = await generateObject({
+    model: geminiPro,
+    schema: JDSchema,
+    system: `You are a senior technical recruiter. Extract structured data from the job description.
+Output language: ${language === 'de' ? 'German' : 'English'}.`,
+    prompt: `Job description:\n${jdText}`
+  })
+  return object
 }
 ```
 
-### 8.3 Phase 1b — Company Researcher (Claude)
+`generateObject()` validates against the Zod schema before returning. Retries schema failures automatically (default `maxRetries: 2`).
+
+### 8.3 Phase 1b — Company Researcher (gemini-3-1-pro + ToolLoopAgent)
 
 ```typescript
 // lib/agent/researcher.ts
-// Uses Claude with web_search tool enabled
+import { generateObject } from 'ai'
+import { z } from 'zod'
+import { geminiFlash } from '@/lib/ai/gemini'
+import { createResearchAgent } from '@/lib/ai/agents'
+
+const CompanySchema = z.object({
+  mission:           z.string().nullable(),
+  product:           z.string().nullable(),
+  size:              z.string().nullable(),
+  stage:             z.string().nullable(),
+  tech_culture:      z.array(z.string()),
+  recent_news:       z.array(z.string()),
+  values:            z.array(z.string()),
+  interview_signals: z.array(z.string())
+})
 
 export async function researchCompany(
   companyName: string,
   roleTitle: string
 ): Promise<CompanyData> {
-  const system = `You are researching a company to help a job candidate. 
-Be specific. Use only information you can verify. Return null for fields you cannot find.
-Return ONLY valid JSON.`
-
-  const user = `Research this company: ${companyName}
-Role the candidate is applying for: ${roleTitle}
-
-Return:
-{
-  "mission": string | null,
-  "product": string | null,
-  "size": string | null,
-  "stage": string | null,
-  "tech_culture": string[],
-  "recent_news": string[],
-  "values": string[],
-  "interview_signals": string[]
-}`
-
-  // Claude with web search tool
-  const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
-  const msg = await client.messages.create({
-    model: 'claude-sonnet-4-6',
-    max_tokens: 1024,
-    tools: [{ type: 'web_search_20250305', name: 'web_search' }],
-    system,
-    messages: [{ role: 'user', content: user }]
+  const agent = createResearchAgent()
+  const result = await agent.run(
+    `Research ${companyName}. Role: ${roleTitle}.
+     Find mission, product, culture, recent news, and interview signals.`
+  )
+  // Structure the free-text research result with geminiFlash + generateObject
+  const { object } = await generateObject({
+    model: geminiFlash,
+    schema: CompanySchema,
+    prompt: `Extract structured company data from this research:\n${result.text}`
   })
-
-  // Extract text from response (may include tool_use blocks before final text)
-  const textBlock = msg.content.findLast(b => b.type === 'text')
-  const raw = (textBlock as { type: 'text'; text: string }).text
-  return JSON.parse(raw) as CompanyData
+  return object
 }
 ```
 
-### 8.4 Phase 1c — Gap Analyser (GPT-4o)
+### 8.4 Phase 1c — Gap Analyser (gemini-3-1-flash + generateObject)
 
 ```typescript
 // lib/agent/gap-analyser.ts
+import { generateObject } from 'ai'
+import { z } from 'zod'
+import { geminiFlash } from '@/lib/ai/gemini'
+
+const GapSchema = z.object({
+  missing_keywords:      z.array(z.string()),
+  undersold_strengths:   z.array(z.string()),
+  sections_to_rewrite:   z.array(z.enum(['summary','experience','skills','projects'])),
+  ordering_issues:       z.array(z.string()),
+  tone_gap:              z.string().nullable()
+})
 
 export async function analyseGaps(
   jd: JDData,
   profile: Profile,
   language: 'en' | 'de'
 ): Promise<GapData> {
-  const system = `You are a senior recruiter identifying gaps between a candidate profile and a JD.
-Never fabricate. Only identify real, addressable gaps.
-Return ONLY valid JSON.`
-
-  const user = `JD: ${JSON.stringify(jd)}
-Profile: ${JSON.stringify(profile)}
-Output language: ${language}
-
-Return:
-{
-  "missing_keywords": string[],
-  "undersold_strengths": string[],
-  "sections_to_rewrite": ("summary"|"experience"|"skills"|"projects")[],
-  "ordering_issues": string[],
-  "tone_gap": string | null
-}`
-
-  const raw = await callGPT4o(system, user)
-  return JSON.parse(raw) as GapData
+  const { object } = await generateObject({
+    model: geminiFlash,
+    schema: GapSchema,
+    system: `You are a senior recruiter identifying gaps between a candidate profile and a JD.
+Never fabricate. Only identify real, addressable gaps. Output language: ${language}.`,
+    prompt: `JD: ${JSON.stringify(jd)}\nProfile: ${JSON.stringify(profile)}`
+  })
+  return object
 }
 ```
 
-### 8.5 Phase 2 — Section Proposer (Claude)
+### 8.5 Phase 2 — Section Proposer (gemini-3-1-pro + generateObject)
 
-This is the most sensitive call. Claude is used here because recruiter-voice reasoning quality matters.
+Recruiter-voice reasoning quality is the product's primary differentiator — gemini-3-1-pro used throughout.
 
 ```typescript
 // lib/agent/proposer.ts
+import { generateObject } from 'ai'
+import { z } from 'zod'
+import { geminiPro } from '@/lib/ai/gemini'
+
+const ProposalSchema = z.object({
+  before:           z.string(),
+  after:            z.string(),
+  reasoning:        z.string(),
+  impact:           z.enum(['CRITICAL','RECOMMENDED','POLISH']),
+  keywords_added:   z.array(z.string())
+})
 
 export async function proposeChange(
   section: SectionName,
@@ -836,15 +862,15 @@ export async function proposeChange(
 ): Promise<Proposal> {
   const { jd, company, gaps, tone, language } = session
 
-  const system = `You are a senior recruiter and career coach with 15 years of experience.
+  const { object } = await generateObject({
+    model: geminiPro,
+    schema: ProposalSchema,
+    system: `You are a senior recruiter and career coach with 15 years of experience.
 You write with authority, warmth, and precision. Never pad. Never use filler phrases.
 Never invent experience or skills the candidate does not have.
-You speak directly, like a senior colleague.
 NEVER say "Certainly!", "Great question!", "Absolutely!", or similar filler.
-Output language: ${language === 'de' ? 'German' : 'English'}.
-Return ONLY valid JSON.`
-
-  const user = `Rewrite the ${section} section of this CV to better match the target role.
+Output language: ${language === 'de' ? 'German' : 'English'}.`,
+    prompt: `Rewrite the ${section} section of this CV to better match the target role.
 
 CURRENT TEXT:
 ${currentText}
@@ -854,80 +880,73 @@ Company context: ${JSON.stringify(company)}
 Gap analysis: ${JSON.stringify(gaps)}
 Tone: ${tone}
 
-Return:
-{
-  "before": string,
-  "after": string,
-  "reasoning": string,
-  "impact": "CRITICAL" | "RECOMMENDED" | "POLISH",
-  "keywords_added": string[]
-}
-
 reasoning must be 1-3 sentences in recruiter voice explaining why this change matters for THIS role at THIS company.
 Do not explain what you changed — explain why it matters.`
-
-  const raw = await callClaude(system, user)
-  return JSON.parse(raw) as Proposal
+  })
+  return object
 }
 
-// Override re-draft — appends user constraint
+// Override re-draft — honours user constraint exactly
 export async function redraftWithOverride(
   originalProposal: Proposal,
   overrideText: string,
   session: SessionContext
 ): Promise<Proposal> {
-  const { jd, company, gaps, tone, language } = session
+  const { jd, tone, language } = session
 
-  const system = `You are a senior recruiter rewriting a CV section.
+  const { object } = await generateObject({
+    model: geminiPro,
+    schema: ProposalSchema,
+    system: `You are a senior recruiter rewriting a CV section.
 The candidate has given you a specific instruction. Honour it exactly.
 Do not argue, explain, or offer alternatives. Just honour the instruction.
-Output language: ${language === 'de' ? 'German' : 'English'}.
-Return ONLY valid JSON.`
-
-  const user = `Original before: ${originalProposal.before}
+Output language: ${language === 'de' ? 'German' : 'English'}.`,
+    prompt: `Original before: ${originalProposal.before}
 Your previous draft: ${originalProposal.after}
 Candidate instruction: "${overrideText}"
 
 JD: ${JSON.stringify(jd)}
 Tone: ${tone}
 
-Rewrite the after section honouring the candidate's instruction exactly.
-Return same JSON shape as before.`
-
-  const raw = await callClaude(system, user)
-  return JSON.parse(raw) as Proposal
+Rewrite the after section honouring the candidate's instruction exactly.`
+  })
+  return object
 }
 ```
 
-### 8.6 Phase 3a — CL Question Generator (Claude)
+### 8.6 Phase 3a — CL Question Generator (gemini-3-1-pro + generateObject)
 
 ```typescript
 // lib/agent/cl-interviewer.ts
+import { generateObject } from 'ai'
+import { z } from 'zod'
+import { geminiPro } from '@/lib/ai/gemini'
 
 export async function generateCLQuestions(session: SessionContext): Promise<string[]> {
-  const system = `You are a career coach preparing to write a cover letter.
+  const { object } = await generateObject({
+    model: geminiPro,
+    schema: z.object({ questions: z.array(z.string()).min(2).max(3) }),
+    system: `You are a career coach preparing to write a cover letter.
 Generate 2-3 specific questions to surface personal details that will make the letter feel human.
 Questions must reference something concrete from the company research.
 Bad question: "Why do you want to work here?"
-Good question: "You've worked in fintech before — is there a specific moment that made payments infrastructure feel important to you? Stripe's JD mentions 'moving money for the internet' and that's likely to come up."
-Return ONLY valid JSON.`
-
-  const user = `Life story: ${JSON.stringify(session.profile.life_story)}
+Good question: "You've worked in fintech before — is there a specific moment that made payments infrastructure feel important to you? Stripe's JD mentions 'moving money for the internet' and that's likely to come up."`,
+    prompt: `Life story: ${JSON.stringify(session.profile.life_story)}
 Company: ${JSON.stringify(session.company)}
 JD: ${JSON.stringify(session.jd)}
-Language: ${session.language}
-
-Return: { "questions": string[] }  (2-3 questions only)`
-
-  const raw = await callClaude(system, user)
-  return JSON.parse(raw).questions as string[]
+Language: ${session.language}`
+  })
+  return object.questions
 }
 ```
 
-### 8.7 Phase 3b — Cover Letter Writer (Claude)
+### 8.7 Phase 3b — Cover Letter Writer (gemini-3-1-pro + generateObject)
 
 ```typescript
 // lib/agent/cl-writer.ts
+import { generateObject } from 'ai'
+import { z } from 'zod'
+import { geminiPro } from '@/lib/ai/gemini'
 
 export async function writeCoverLetter(session: SessionContext): Promise<string> {
   const forbidden = [
@@ -936,7 +955,10 @@ export async function writeCoverLetter(session: SessionContext): Promise<string>
     'Sehr geehrte Damen und Herren' // German version
   ]
 
-  const system = `You are a senior career coach writing a cover letter.
+  const { object } = await generateObject({
+    model: geminiPro,
+    schema: z.object({ letter: z.string() }),
+    system: `You are a senior career coach writing a cover letter.
 Write like a human, not an AI. The letter must feel like the candidate wrote it themselves.
 FORBIDDEN words and phrases: ${forbidden.join(', ')}
 Never open with the candidate's name or a generic salutation as the first content sentence.
@@ -944,17 +966,14 @@ Weave in at least one specific detail from the company research — not generic 
 Use at least one direct answer from the interview in the body.
 Length: exactly 3 paragraphs. No more.
 Tone: ${session.tone}
-Language: ${session.language === 'de' ? 'German' : 'English'}
-Return ONLY valid JSON: { "letter": string }`
-
-  const user = `Life story: ${JSON.stringify(session.profile.life_story)}
+Language: ${session.language === 'de' ? 'German' : 'English'}`,
+    prompt: `Life story: ${JSON.stringify(session.profile.life_story)}
 Interview answers: ${JSON.stringify(session.cl_interview_answers)}
 Company: ${JSON.stringify(session.company)}
 JD: ${JSON.stringify(session.jd)}
 Agreed CV summary (for consistency): ${JSON.stringify(session.agreed_changes)}`
-
-  const raw = await callClaude(system, user)
-  return JSON.parse(raw).letter as string
+  })
+  return object.letter
 }
 ```
 
@@ -1204,10 +1223,12 @@ Three `.tex` templates in `/templates/`. Each has named placeholder tokens:
 \end{document}
 ```
 
-### 11.2 LaTeX filler (GPT-4o)
+### 11.2 LaTeX filler (gemini-3-1-flash + generateText)
 
 ```typescript
 // lib/pdf/latex-filler.ts
+import { generateText } from 'ai'
+import { geminiFlash } from '@/lib/ai/gemini'
 
 export async function fillLatexTemplate(
   templateName: string,
@@ -1230,7 +1251,9 @@ ${template}
 Agreed changes: ${JSON.stringify(agreedChanges)}
 Profile: ${JSON.stringify(profile)}`
 
-  return await callGPT4o(system, user)
+  // generateText used here (not generateObject) because output is a raw .tex string, not a typed schema
+  const { text } = await generateText({ model: geminiFlash, system, prompt: user })
+  return text
 }
 ```
 
@@ -1430,38 +1453,59 @@ The frontend shows the credit count in the top nav. On 402, it renders an upgrad
 
 ---
 
-## 14. LLM routing — Claude vs GPT-4o
+## 14. LLM routing — Gemini Pro vs Gemini Flash
 
 ```typescript
-// lib/llm/router.ts
+// lib/ai/gemini.ts
+import { google } from '@ai-sdk/google'
+
+export const geminiPro   = google('gemini-3-1-pro')   // complex reasoning + prose
+export const geminiFlash = google('gemini-3-1-flash')  // fast structured extraction
 
 type Task =
-  | 'jd_parse'         // structured extraction → GPT-4o (better JSON mode)
-  | 'company_research' // web search + synthesis → Claude (web search tool)
-  | 'gap_analysis'     // structured extraction → GPT-4o
-  | 'cv_propose'       // recruiter voice rewrite → Claude (better prose quality)
-  | 'cv_override'      // rewrite with constraint → Claude
-  | 'cl_questions'     // question generation → Claude
-  | 'cl_write'         // cover letter prose → Claude (most critical quality task)
-  | 'latex_fill'       // template population → GPT-4o (reliable structured output)
+  | 'jd_parse'              // large JD → full reasoning capacity
+  | 'company_research'      // multi-step tool loop + synthesis
+  | 'gap_analysis'          // structured comparison, no prose
+  | 'cv_propose'            // recruiter voice rewrite — core product value
+  | 'cv_override'           // rewrite honouring user constraint precisely
+  | 'cl_questions'          // must feel specific and company-aware
+  | 'cl_write'              // highest quality requirement
+  | 'latex_fill'            // mechanical template substitution
+  | 'company_name_extract'  // trivial one-field extraction
+  | 'status_check'          // internal state query, not user-facing
 
-export const TASK_LLM: Record<Task, 'claude' | 'gpt4o'> = {
-  jd_parse:         'gpt4o',
-  company_research: 'claude',
-  gap_analysis:     'gpt4o',
-  cv_propose:       'claude',
-  cv_override:      'claude',
-  cl_questions:     'claude',
-  cl_write:         'claude',
-  latex_fill:       'gpt4o'
+export const TASK_MODEL: Record<Task, 'pro' | 'flash'> = {
+  jd_parse:              'pro',
+  company_research:      'pro',
+  gap_analysis:          'flash',
+  cv_propose:            'pro',
+  cv_override:           'pro',
+  cl_questions:          'pro',
+  cl_write:              'pro',
+  latex_fill:            'flash',
+  company_name_extract:  'flash',
+  status_check:          'flash'
 }
 ```
 
-**Why this split:**
+**Routing rationale:**
 
-- GPT-4o's `json_object` response mode guarantees valid JSON with no preamble — ideal for structured extraction tasks where the output feeds directly into code.
-- Claude produces noticeably better prose at recruiter voice quality — the proposal reasoning and cover letter are the two places users will feel the difference most.
-- Claude has native web search tool support needed for company research.
+| Task | Model | Reason |
+|---|---|---|
+| `jd_parse` | Pro | Long multi-section documents requiring nuanced role signal extraction |
+| `company_research` | Pro | Multi-step tool loop; reasoning across retrieved pages + synthesis |
+| `gap_analysis` | Flash | Structured comparison of two JSON objects; no prose generation |
+| `cv_propose` | Pro | Recruiter-voice quality is the product's primary differentiator; users feel this directly |
+| `cv_override` | Pro | Must honour user constraint with precision; low tolerance for drift |
+| `cl_questions` | Pro | Questions must feel specific and company-aware, not generic |
+| `cl_write` | Pro | Highest quality requirement; cover letter is judged by the user in real time |
+| `latex_fill` | Flash | Mechanical template substitution; correctness over creativity |
+| `company_name_extract` | Flash | Trivial one-field extraction |
+| `status_check` | Flash | Internal state query, not user-facing |
+
+**`generateObject()` replaces all manual JSON handling:**
+
+`generateObject()` with Zod schemas replaces all `JSON.parse()` + `safeParseJSON()` calls and code-fence stripping. The AI SDK validates output against the schema before returning it, and retries schema validation failures automatically (`maxRetries: 2` default). A custom retry wrapper is no longer needed for JSON failures — only network-level retries (rate limits, 5xx) remain relevant, handled in `lib/ai/retry.ts`.
 
 ---
 
@@ -1477,9 +1521,9 @@ USER                    BROWSER                  API                   EXTERNAL
                         POST /api/agent/start
                                                  Create application (Supabase)
                                                  Create session (Redis)
-                                                 parseJD() ──────────────────> GPT-4o
-                                                 researchCompany() ──────────> Claude + web
-                                                 analyseGaps()  ─────────────> GPT-4o
+                                                 parseJD() ──────────────────> Gemini Pro
+                                                 researchCompany() ──────────> Gemini Pro + tools
+                                                 analyseGaps()  ─────────────> Gemini Flash
                                                  Update session state: BRIEFING
                         ← { sessionId }
 
@@ -1498,7 +1542,7 @@ USER                    BROWSER                  API                   EXTERNAL
 
 5. Loop — per section
                         POST /api/agent/propose
-                                                 proposeChange() ────────────> Claude
+                                                 proposeChange() ────────────> Gemini Pro
                                                  Write proposal (Supabase)
                         ← proposal card
 
@@ -1506,7 +1550,7 @@ USER                    BROWSER                  API                   EXTERNAL
                         POST /api/agent/respond
                                                  accept → lock change, advance index
                                                  reject → note, advance index
-                                                 override → redraftWithOverride() → Claude
+                                                 override → redraftWithOverride() → Gemini Pro
                                                            → return new proposal
 
    [repeat until all sections done]
@@ -1518,7 +1562,7 @@ USER                    BROWSER                  API                   EXTERNAL
 
 7. CL questions
                         POST /api/agent/cl-interview (get questions)
-                                                 generateCLQuestions() ──────> Claude
+                                                 generateCLQuestions() ──────> Gemini Pro
                         ← 2-3 questions
 
    User answers
@@ -1527,7 +1571,7 @@ USER                    BROWSER                  API                   EXTERNAL
 
 8. CL draft
                         POST /api/agent/cl-draft
-                                                 writeCoverLetter() ─────────> Claude
+                                                 writeCoverLetter() ─────────> Gemini Pro
                         ← cover letter text
 
    User approves (or overrides once)
@@ -1537,7 +1581,7 @@ USER                    BROWSER                  API                   EXTERNAL
 9. Generate
                         POST /api/generate
                                                  Check credits
-                                                 fillLatexTemplate() ────────> GPT-4o
+                                                 fillLatexTemplate() ────────> Gemini Flash
                                                  compileTex() (tectonic)
                                                  uploadPDF() (Supabase Storage)
                                                  consumeCredit()
@@ -1555,10 +1599,12 @@ USER                    BROWSER                  API                   EXTERNAL
 
 ### 16.1 LLM failures
 
-All LLM calls are wrapped in a retry helper with exponential backoff:
+All LLM calls use `generateObject()` from the Vercel AI SDK. Schema validation failures are retried automatically by the SDK (`maxRetries: 2` default) — no manual `safeParseJSON` or code-fence stripping is needed.
+
+Network-level failures (rate limits, 5xx from Google's API) are wrapped in a retry helper with exponential backoff:
 
 ```typescript
-// lib/llm/retry.ts
+// lib/ai/retry.ts
 
 export async function withRetry<T>(
   fn: () => Promise<T>,
@@ -1574,17 +1620,6 @@ export async function withRetry<T>(
     }
   }
   throw new Error('Unreachable')
-}
-
-// JSON parse failures — if the LLM returns malformed JSON, retry once
-export function safeParseJSON<T>(raw: string): T {
-  try {
-    return JSON.parse(raw)
-  } catch {
-    // Strip markdown code fences if the model wrapped the response
-    const cleaned = raw.replace(/^```json\n?/, '').replace(/\n?```$/, '').trim()
-    return JSON.parse(cleaned)
-  }
 }
 ```
 
@@ -1661,6 +1696,17 @@ bin/tectonic binary
 
 Ensure it's executable. Vercel runs on Amazon Linux 2 — the binary must be compiled for that target.
 
+### 17.2 Next.js 16 — breaking changes to address
+
+| Change | Impact on CVCraft | Action required |
+|---|---|---|
+| `cookies()` is now async | `lib/supabase/server.ts`, all Server Components using cookies | `const cookieStore = await cookies()` |
+| `headers()` is now async | Any Server Component reading request headers | `const headersList = await headers()` |
+| `params` is async in route handlers | All `app/api/` dynamic routes | `const { id } = await params` |
+| Turbopack is default bundler | `next.config.ts` | No action — no custom Webpack plugins used |
+| React Compiler enabled by default | All components | No action required; additive. Use `'use no memo'` per file to opt out if a component breaks |
+| `middleware` → `proxy` for Node runtime | `middleware.ts` | No action — CVCraft uses Edge runtime |
+
 ---
 
 ## 18. Build Order and Milestones
@@ -1680,6 +1726,9 @@ Ensure it's executable. Vercel runs on Amazon Linux 2 — the binary must be com
 - [ ] JD upload form (text + file)
 - [ ] Applications table + RLS
 - [ ] `/api/agent/start` route
+- [ ] `lib/ai/gemini.ts` — Google provider setup (`geminiPro`, `geminiFlash`)
+- [ ] `lib/ai/tools.ts` — `webSearchTool` definition
+- [ ] `lib/ai/agents.ts` — `createResearchAgent()` with `ToolLoopAgent`
 - [ ] `jd-parser.ts`, `researcher.ts`, `gap-analyser.ts`
 - [ ] Session schema in Redis
 - [ ] Log all three outputs to console — no UI yet
@@ -1729,6 +1778,9 @@ Ensure it's executable. Vercel runs on Amazon Linux 2 — the binary must be com
 - [ ] Error handling across all API routes
 - [ ] Session expiry recovery flow
 - [ ] PDF compile retry UI
+- [ ] Verify `generateObject()` catches malformed model responses without manual JSON parsing
+- [ ] Confirm `maxSteps` cap in `ToolLoopAgent` is never exceeded in production runs
+- [ ] Audit all remaining `JSON.parse()` calls — none should remain after AI SDK migration
 
 ### Sprint 8 — Performance and monitoring (week 10)
 - [ ] Retry helper on all LLM calls
