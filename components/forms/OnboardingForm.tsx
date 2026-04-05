@@ -35,6 +35,7 @@ const schema = z.object({
     start_date: z.string().min(1),
     end_date:   z.string().min(1),
     bullets:    z.string().min(1, 'Add at least one bullet'), // newline-separated
+    is_voluntary: z.boolean().optional(),
   })),
 
   // Step 4: Skills (free text per category)
@@ -120,7 +121,7 @@ export default function OnboardingForm() {
     resolver: zodResolver(schema),
     defaultValues: {
       education: [{ degree: '', institution: '', year: '', grade: '' }],
-      experience: [{ title: '', company: '', start_date: '', end_date: '', bullets: '' }],
+      experience: [{ title: '', company: '', start_date: '', end_date: '', bullets: '', is_voluntary: false }],
       languages: [{ name: '', proficiency: '' }],
       projects: [],
       publications: [],
@@ -138,16 +139,16 @@ export default function OnboardingForm() {
 
   // Fields validated per step (partial validation on Next click)
   const stepFields: Record<number, (keyof FormData)[]> = {
-    1: ['full_name', 'email'],
+    1: ['full_name', 'email', 'phone', 'location', 'linkedin_url', 'github_url', 'portfolio_url'],
     2: ['education'],
     3: ['experience'],
-    4: [],
+    4: ['skills_technical', 'skills_soft', 'skills_tools'],
     5: ['languages'],
     6: ['projects'],
     7: ['publications'],
     8: ['certifications'],
-    9: [],
-    10: [],
+    9: ['life_origin', 'life_motivation', 'life_turning_points', 'life_values', 'life_proudest_moment', 'life_working_style'],
+    10: ['extras'],
   }
 
   async function handleNext() {
@@ -217,11 +218,21 @@ export default function OnboardingForm() {
       if (upsertError) throw upsertError
 
       router.push('/dashboard')
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Something went wrong')
+    } catch (e: any) {
+      console.error(e)
+      setError(e?.message || e?.details || JSON.stringify(e) || 'Something went wrong')
     } finally {
       setSaving(false)
     }
+  }
+
+  function onError(formErrors: any) {
+    console.error("Form Validation Errors: ", formErrors);
+    let msg = "Validation failed in earlier steps. "
+    if (formErrors.linkedin_url || formErrors.github_url || formErrors.portfolio_url) {
+      msg += "Check if URLs start with https://. "
+    }
+    setError(msg + "Please go back and fix the highlighted fields.")
   }
 
   return (
@@ -244,7 +255,7 @@ export default function OnboardingForm() {
           </div>
         </div>
 
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+        <form onSubmit={handleSubmit(onSubmit, onError)} className="space-y-6">
           {/* STEP 1 — Basic info */}
           {step === 1 && (
             <div className="space-y-4">
@@ -357,9 +368,13 @@ export default function OnboardingForm() {
                       className={cn(inputClass, 'resize-none')}
                     />
                   </Field>
+                  <label className="flex items-center gap-2 text-sm mt-1 text-muted-foreground w-fit cursor-pointer">
+                    <input type="checkbox" {...register(`experience.${i}.is_voluntary`)} />
+                    This is a voluntary role
+                  </label>
                 </div>
               ))}
-              <button type="button" onClick={() => expFields.append({ title: '', company: '', start_date: '', end_date: '', bullets: '' })} className={addBtn}>
+              <button type="button" onClick={() => expFields.append({ title: '', company: '', start_date: '', end_date: '', bullets: '', is_voluntary: false })} className={addBtn}>
                 + Add another
               </button>
             </div>
