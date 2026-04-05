@@ -4,7 +4,11 @@
       "WebSearch",
       "Bash(npm install:*)",
       "Bash(node -e \"const pkg = require\\('./package.json'\\); console.log\\('next:', pkg.dependencies.next\\); console.log\\('ai:', pkg.dependencies.ai\\); console.log\\('@ai-sdk/google:', pkg.dependencies['@ai-sdk/google']\\)\")",
-      "Bash(node -e \"const pkg = require\\('./package.json'\\); console.log\\(JSON.stringify\\(pkg.dependencies, null, 2\\)\\)\")"
+      "Bash(node -e \"const pkg = require\\('./package.json'\\); console.log\\(JSON.stringify\\(pkg.dependencies, null, 2\\)\\)\")",
+      "Bash(npx tsc:*)",
+      "Bash(node -e \"const ai = require\\('ai'\\); console.log\\(Object.keys\\(ai\\)\\)\")",
+      "Bash(grep -r \"FilePart\\\\|mimeType\\\\|mediaType\" node_modules/ai/dist/*.d.ts)",
+      "Bash(grep -r \"FilePart\" node_modules/@ai-sdk/provider-utils/dist/*.d.ts)"
     ]
   }
 }
