@@ -114,6 +114,8 @@ export default function OnboardingForm() {
     handleSubmit,
     formState: { errors },
     trigger,
+    setValue,
+    watch,
   } = useForm<FormData>({
     resolver: zodResolver(schema),
     defaultValues: {
@@ -128,6 +130,7 @@ export default function OnboardingForm() {
 
   const eduFields    = useFieldArray({ control, name: 'education' })
   const expFields    = useFieldArray({ control, name: 'experience' })
+  const experiences  = watch('experience')
   const langFields   = useFieldArray({ control, name: 'languages' })
   const projFields   = useFieldArray({ control, name: 'projects' })
   const pubFields    = useFieldArray({ control, name: 'publications' })
@@ -327,7 +330,23 @@ export default function OnboardingForm() {
                       <input {...register(`experience.${i}.start_date`)} placeholder="Jan 2022" className={inputClass} />
                     </Field>
                     <Field label="End date *" error={errors.experience?.[i]?.end_date?.message}>
-                      <input {...register(`experience.${i}.end_date`)} placeholder="Present" className={inputClass} />
+                      <div className="flex flex-col gap-2">
+                        <input {...register(`experience.${i}.end_date`)} placeholder="Present" className={inputClass} />
+                        <label className="flex items-center gap-2 text-xs text-muted-foreground w-fit cursor-pointer">
+                          <input 
+                            type="checkbox"
+                            checked={experiences?.[i]?.end_date === 'Present'}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setValue(`experience.${i}.end_date`, 'Present', { shouldValidate: true })
+                              } else {
+                                setValue(`experience.${i}.end_date`, '', { shouldValidate: true })
+                              }
+                            }}
+                          />
+                          I currently work here
+                        </label>
+                      </div>
                     </Field>
                   </div>
                   <Field label="Bullet points * (one per line)" error={errors.experience?.[i]?.bullets?.message}>
