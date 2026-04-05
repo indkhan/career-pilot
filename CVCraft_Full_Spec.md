@@ -208,8 +208,6 @@ create table profiles (
   linkedin_url    text,
   github_url      text,
   portfolio_url   text,
-  preferred_language text default 'en',  -- 'en' | 'de'
-
   -- CV sections (stored as JSONB for flexibility)
   education       jsonb default '[]',
   experience      jsonb default '[]',
@@ -262,7 +260,8 @@ create table applications (
   gap_analysis    jsonb,          -- output of gap analyser
   agreed_changes  jsonb,          -- final agreed CV changes list
   tone            text,           -- 'formal' | 'conversational' | 'technical'
-  output_language text default 'en',
+  cv_language     text,           -- language for CV output (user-selected on /new, e.g. 'English', 'French')
+  cl_language     text,           -- language for cover letter (may differ from cv_language)
 
   -- Generated outputs
   cv_pdf_path     text,           -- Supabase Storage path
@@ -283,17 +282,44 @@ create policy "Users can CRUD own applications"
 
 -- Index for dashboard listing
 create index on applications(user_id, created_at desc);
+
+-- Index to support scheduled cleanup by age
+create index on applications(created_at);
+```
+
+**Application TTL — 24-hour auto-delete:**
+
+Application rows (and their child proposals, via `ON DELETE CASCADE`) are deleted 24 hours after creation by a scheduled Supabase pg_cron job:
+
+```sql
+-- Enable pg_cron (run once in Supabase SQL editor)
+create extension if not exists pg_cron;
+
+-- Schedule: delete applications older than 24 hours, every hour
+select cron.schedule(
+  'delete-old-applications',
+  '0 * * * *',
+  $$
+    delete from applications
+    where created_at < now() - interval '24 hours';
+  $$
+);
+```
+
+Proposals are deleted automatically — the `application_id` foreign key has `ON DELETE CASCADE` (see §4.3). No separate cleanup job is needed for proposals.
+
+```sql
 ```
 
 ### 4.3 `proposals`
 
-Each proposal card generated during negotiation. Stored for session recovery and analytics.
+Each proposal card generated during negotiation. Deleted automatically when the parent application is deleted (24h TTL — see §4.2).
 
 ```sql
 create table proposals (
   id              uuid primary key default gen_random_uuid(),
   created_at      timestamptz default now(),
-  application_id  uuid not null references applications(id) on delete cascade,
+  application_id  uuid not null references applications(id) on delete cascade,  -- cascades on 24h cleanup
   user_id         uuid not null references profiles(id) on delete cascade,
 
   section_name    text not null,   -- 'summary' | 'experience' | 'skills' | 'projects'
@@ -436,7 +462,7 @@ export const config = {
 | `/login` | Google sign-in | Public |
 | `/onboarding` | Multi-step profile form | Required |
 | `/dashboard` | Past applications grid | Required |
-| `/new` | JD upload + language picker | Required |
+| `/new` | JD upload + output language selection (CV language, cover letter language) | Required |
 | `/session/[id]` | Redirects to current phase | Required |
 | `/session/[id]/brief` | Intelligence brief | Required |
 | `/session/[id]/negotiate` | CV negotiation loop | Required |
@@ -563,7 +589,8 @@ Creates the session in Redis and Postgres, kicks off phase 1 (parallel: JD parse
 {
   jobDescription: string,   // raw text or extracted from file
   jdFilePath?: string,      // if user uploaded a file
-  outputLanguage: 'en' | 'de'
+  cvLanguage: string,       // e.g. 'English', 'French', 'Arabic' — user selects on /new page
+  clLanguage: string,       // cover letter language — may differ from CV language
 }
 
 // What it does:
@@ -752,12 +779,12 @@ const JDSchema = z.object({
   remote:            z.boolean().nullable()
 })
 
-export async function parseJD(jdText: string, language: 'en' | 'de'): Promise<JDData> {
+export async function parseJD(jdText: string): Promise<JDData> {
   const { object } = await generateObject({
     model: geminiPro,
     schema: JDSchema,
     system: `You are a senior technical recruiter. Extract structured data from the job description.
-Output language: ${language === 'de' ? 'German' : 'English'}.`,
+Match the language of the job description exactly — do not translate.`,
     prompt: `Job description:\n${jdText}`
   })
   return object
@@ -823,14 +850,13 @@ const GapSchema = z.object({
 
 export async function analyseGaps(
   jd: JDData,
-  profile: Profile,
-  language: 'en' | 'de'
+  profile: Profile
 ): Promise<GapData> {
   const { object } = await generateObject({
     model: geminiFlash,
     schema: GapSchema,
     system: `You are a senior recruiter identifying gaps between a candidate profile and a JD.
-Never fabricate. Only identify real, addressable gaps. Output language: ${language}.`,
+Never fabricate. Only identify real, addressable gaps. Use the langugue of cv: ${session.cvLanguage}.`,
     prompt: `JD: ${JSON.stringify(jd)}\nProfile: ${JSON.stringify(profile)}`
   })
   return object
@@ -860,7 +886,7 @@ export async function proposeChange(
   currentText: string,
   session: SessionContext
 ): Promise<Proposal> {
-  const { jd, company, gaps, tone, language } = session
+  const { jd, company, gaps, tone } = session
 
   const { object } = await generateObject({
     model: geminiPro,
@@ -869,7 +895,7 @@ export async function proposeChange(
 You write with authority, warmth, and precision. Never pad. Never use filler phrases.
 Never invent experience or skills the candidate does not have.
 NEVER say "Certainly!", "Great question!", "Absolutely!", or similar filler.
-Output language: ${language === 'de' ? 'German' : 'English'}.`,
+use the language: ${session.cv_language}.`,
     prompt: `Rewrite the ${section} section of this CV to better match the target role.
 
 CURRENT TEXT:
@@ -892,7 +918,7 @@ export async function redraftWithOverride(
   overrideText: string,
   session: SessionContext
 ): Promise<Proposal> {
-  const { jd, tone, language } = session
+  const { jd, tone } = session
 
   const { object } = await generateObject({
     model: geminiPro,
@@ -900,7 +926,7 @@ export async function redraftWithOverride(
     system: `You are a senior recruiter rewriting a CV section.
 The candidate has given you a specific instruction. Honour it exactly.
 Do not argue, explain, or offer alternatives. Just honour the instruction.
-Output language: ${language === 'de' ? 'German' : 'English'}.`,
+Write in the language ${session.cv_language}.`,
     prompt: `Original before: ${originalProposal.before}
 Your previous draft: ${originalProposal.after}
 Candidate instruction: "${overrideText}"
@@ -933,8 +959,7 @@ Bad question: "Why do you want to work here?"
 Good question: "You've worked in fintech before — is there a specific moment that made payments infrastructure feel important to you? Stripe's JD mentions 'moving money for the internet' and that's likely to come up."`,
     prompt: `Life story: ${JSON.stringify(session.profile.life_story)}
 Company: ${JSON.stringify(session.company)}
-JD: ${JSON.stringify(session.jd)}
-Language: ${session.language}`
+JD: ${JSON.stringify(session.jd)}`
   })
   return object.questions
 }
@@ -951,8 +976,7 @@ import { geminiPro } from '@/lib/ai/gemini'
 export async function writeCoverLetter(session: SessionContext): Promise<string> {
   const forbidden = [
     'passionate', 'leverage', 'synergy', 'dynamic team',
-    'fast-paced environment', 'I am writing to express my interest',
-    'Sehr geehrte Damen und Herren' // German version
+    'fast-paced environment', 'I am writing to express my interest'
   ]
 
   const { object } = await generateObject({
@@ -960,13 +984,13 @@ export async function writeCoverLetter(session: SessionContext): Promise<string>
     schema: z.object({ letter: z.string() }),
     system: `You are a senior career coach writing a cover letter.
 Write like a human, not an AI. The letter must feel like the candidate wrote it themselves.
-FORBIDDEN words and phrases: ${forbidden.join(', ')}
+FORBIDDEN words and phrases (avoid equivalents in any language too): ${forbidden.join(', ')}
 Never open with the candidate's name or a generic salutation as the first content sentence.
 Weave in at least one specific detail from the company research — not generic praise.
 Use at least one direct answer from the interview in the body.
 Length: exactly 3 paragraphs. No more.
 Tone: ${session.tone}
-Language: ${session.language === 'de' ? 'German' : 'English'}`,
+Write in this language: ${session.cl_language}`,
     prompt: `Life story: ${JSON.stringify(session.profile.life_story)}
 Interview answers: ${JSON.stringify(session.cl_interview_answers)}
 Company: ${JSON.stringify(session.company)}
@@ -1007,7 +1031,8 @@ interface SessionContext {
   application_id: string
   user_id: string
   state: AgentState
-  language: 'en' | 'de'
+  cv_language: string   // language for the CV — inferred from JD or user instruction (free-form, e.g. 'English', 'French', 'Arabic')
+  cl_language: string   // language for the cover letter — may differ from cv_language
   created_at: string
 
   // Phase 1 outputs
@@ -1234,7 +1259,7 @@ export async function fillLatexTemplate(
   templateName: string,
   agreedChanges: AgreedChange[],
   profile: Profile,
-  language: 'en' | 'de'
+  cvLanguage: string  // e.g. 'English', 'French', 'Arabic' — passed from session.cv_language
 ): Promise<string> {
   const template = fs.readFileSync(`templates/${templateName}.tex`, 'utf8')
 
@@ -1243,7 +1268,7 @@ export async function fillLatexTemplate(
 2. Use profile data for sections not negotiated.
 3. Escape ALL LaTeX special characters: & % $ # _ { } ~ ^ \\
 4. Return the complete .tex file as a string. No markdown. No explanation.
-5. Language: ${language === 'de' ? 'German' : 'English'}`
+5. Write all CV text in: ${cvLanguage}`
 
   const user = `Template:
 ${template}
