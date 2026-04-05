@@ -118,6 +118,8 @@ export default function OnboardingForm() {
     formState: { errors },
     trigger,
     reset,
+    setValue,
+    watch,
   } = useForm<FormData>({
     resolver: zodResolver(schema),
     defaultValues: {
@@ -132,6 +134,7 @@ export default function OnboardingForm() {
 
   const eduFields    = useFieldArray({ control, name: 'education' })
   const expFields    = useFieldArray({ control, name: 'experience' })
+  const experiences  = watch('experience')
   const langFields   = useFieldArray({ control, name: 'languages' })
   const projFields   = useFieldArray({ control, name: 'projects' })
   const pubFields    = useFieldArray({ control, name: 'publications' })
@@ -340,17 +343,17 @@ export default function OnboardingForm() {
                       <button type="button" onClick={() => eduFields.remove(i)} className={removeBtn}>Remove</button>
                     )}
                   </div>
-                  <Field label="Degree *">
+                  <Field label="Degree *" error={errors.education?.[i]?.degree?.message}>
                     <input {...register(`education.${i}.degree`)} placeholder="BSc Computer Science" className={inputClass} />
                   </Field>
-                  <Field label="Institution *">
+                  <Field label="Institution *" error={errors.education?.[i]?.institution?.message}>
                     <input {...register(`education.${i}.institution`)} placeholder="University of Edinburgh" className={inputClass} />
                   </Field>
                   <div className="grid grid-cols-2 gap-3">
-                    <Field label="Year *">
+                    <Field label="Year *" error={errors.education?.[i]?.year?.message}>
                       <input {...register(`education.${i}.year`)} placeholder="2022" className={inputClass} />
                     </Field>
-                    <Field label="Grade">
+                    <Field label="Grade" error={errors.education?.[i]?.grade?.message}>
                       <input {...register(`education.${i}.grade`)} placeholder="First Class" className={inputClass} />
                     </Field>
                   </div>
@@ -375,20 +378,36 @@ export default function OnboardingForm() {
                     )}
                   </div>
                   <div className="grid grid-cols-2 gap-3">
-                    <Field label="Job title *">
+                    <Field label="Job title *" error={errors.experience?.[i]?.title?.message}>
                       <input {...register(`experience.${i}.title`)} placeholder="Software Engineer" className={inputClass} />
                     </Field>
-                    <Field label="Company *">
+                    <Field label="Company *" error={errors.experience?.[i]?.company?.message}>
                       <input {...register(`experience.${i}.company`)} placeholder="Acme Corp" className={inputClass} />
                     </Field>
-                    <Field label="Start date *">
+                    <Field label="Start date *" error={errors.experience?.[i]?.start_date?.message}>
                       <input {...register(`experience.${i}.start_date`)} placeholder="Jan 2022" className={inputClass} />
                     </Field>
-                    <Field label="End date *">
-                      <input {...register(`experience.${i}.end_date`)} placeholder="Present" className={inputClass} />
+                    <Field label="End date *" error={errors.experience?.[i]?.end_date?.message}>
+                      <div className="flex flex-col gap-2">
+                        <input {...register(`experience.${i}.end_date`)} placeholder="Present" className={inputClass} />
+                        <label className="flex items-center gap-2 text-xs text-muted-foreground w-fit cursor-pointer">
+                          <input 
+                            type="checkbox"
+                            checked={experiences?.[i]?.end_date === 'Present'}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setValue(`experience.${i}.end_date`, 'Present', { shouldValidate: true })
+                              } else {
+                                setValue(`experience.${i}.end_date`, '', { shouldValidate: true })
+                              }
+                            }}
+                          />
+                          I currently work here
+                        </label>
+                      </div>
                     </Field>
                   </div>
-                  <Field label="Bullet points * (one per line)">
+                  <Field label="Bullet points * (one per line)" error={errors.experience?.[i]?.bullets?.message}>
                     <textarea
                       {...register(`experience.${i}.bullets`)}
                       rows={4}
@@ -426,12 +445,12 @@ export default function OnboardingForm() {
               <h2 className="text-2xl font-semibold">Languages</h2>
               {langFields.fields.map((field, i) => (
                 <div key={field.id} className="grid grid-cols-2 gap-3 items-end">
-                  <Field label="Language">
+                  <Field label="Language" error={errors.languages?.[i]?.name?.message}>
                     <input {...register(`languages.${i}.name`)} placeholder="English" className={inputClass} />
                   </Field>
                   <div className="flex gap-2 items-end">
                     <div className="flex-1">
-                      <Field label="Proficiency">
+                      <Field label="Proficiency" error={errors.languages?.[i]?.proficiency?.message}>
                         <select {...register(`languages.${i}.proficiency`)} className={inputClass}>
                           <option value="">Select…</option>
                           <option>Native</option>
@@ -465,17 +484,17 @@ export default function OnboardingForm() {
                     <p className="font-medium text-sm">Project #{i + 1}</p>
                     <button type="button" onClick={() => projFields.remove(i)} className={removeBtn}>Remove</button>
                   </div>
-                  <Field label="Project name *">
+                  <Field label="Project name *" error={errors.projects?.[i]?.name?.message}>
                     <input {...register(`projects.${i}.name`)} placeholder="MyApp" className={inputClass} />
                   </Field>
-                  <Field label="Description *">
+                  <Field label="Description *" error={errors.projects?.[i]?.description?.message}>
                     <textarea {...register(`projects.${i}.description`)} rows={2} placeholder="What it does and what you built" className={cn(inputClass, 'resize-none')} />
                   </Field>
                   <div className="grid grid-cols-2 gap-3">
-                    <Field label="Link">
+                    <Field label="Link" error={errors.projects?.[i]?.link?.message}>
                       <input {...register(`projects.${i}.link`)} placeholder="https://github.com/…" className={inputClass} />
                     </Field>
-                    <Field label="Stack (comma-separated)">
+                    <Field label="Stack (comma-separated)" error={errors.projects?.[i]?.stack?.message}>
                       <input {...register(`projects.${i}.stack`)} placeholder="Next.js, Supabase" className={inputClass} />
                     </Field>
                   </div>
@@ -501,14 +520,14 @@ export default function OnboardingForm() {
                     <p className="font-medium text-sm">#{i + 1}</p>
                     <button type="button" onClick={() => pubFields.remove(i)} className={removeBtn}>Remove</button>
                   </div>
-                  <Field label="Title *">
+                  <Field label="Title *" error={errors.publications?.[i]?.title?.message}>
                     <input {...register(`publications.${i}.title`)} placeholder="Paper / talk title" className={inputClass} />
                   </Field>
                   <div className="grid grid-cols-2 gap-3">
-                    <Field label="Venue *">
+                    <Field label="Venue *" error={errors.publications?.[i]?.venue?.message}>
                       <input {...register(`publications.${i}.venue`)} placeholder="NeurIPS 2024" className={inputClass} />
                     </Field>
-                    <Field label="Year *">
+                    <Field label="Year *" error={errors.publications?.[i]?.year?.message}>
                       <input {...register(`publications.${i}.year`)} placeholder="2024" className={inputClass} />
                     </Field>
                   </div>
@@ -530,14 +549,14 @@ export default function OnboardingForm() {
                     <p className="font-medium text-sm">#{i + 1}</p>
                     <button type="button" onClick={() => certFields.remove(i)} className={removeBtn}>Remove</button>
                   </div>
-                  <Field label="Certification name *">
+                  <Field label="Certification name *" error={errors.certifications?.[i]?.name?.message}>
                     <input {...register(`certifications.${i}.name`)} placeholder="AWS Solutions Architect" className={inputClass} />
                   </Field>
                   <div className="grid grid-cols-2 gap-3">
-                    <Field label="Issuer *">
+                    <Field label="Issuer *" error={errors.certifications?.[i]?.issuer?.message}>
                       <input {...register(`certifications.${i}.issuer`)} placeholder="Amazon Web Services" className={inputClass} />
                     </Field>
-                    <Field label="Year *">
+                    <Field label="Year *" error={errors.certifications?.[i]?.year?.message}>
                       <input {...register(`certifications.${i}.year`)} placeholder="2023" className={inputClass} />
                     </Field>
                   </div>
