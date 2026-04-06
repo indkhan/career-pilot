@@ -9,6 +9,7 @@ import { useRouter } from 'next/navigation'
 const navItems = [
   { href: '/dashboard', label: 'Applications' },
   { href: '/new', label: 'New application' },
+  { href: '/onboarding', label: 'Profile' },
 ]
 
 export function Sidebar() {
